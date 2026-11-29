@@ -19,6 +19,37 @@ pub const W: i32 = 370;
 pub const IMG_W: i32 = 112;
 pub const IMG_H: i32 = 72;
 
+/// кнопка действия уведомления: высота и зазор между кнопками/строками
+const ACTION_H: i32 = 22;
+const ACTION_GAP: i32 = 6;
+
+/// Строки кнопок: границы индексов, которые влезают в `max` по ширине. Ширины уже урезаны
+/// до доступной ширины карточки, поэтому одна кнопка всегда остаётся в своей строке.
+fn action_rows(widths: &[i32], max: i32) -> Vec<(usize, usize)> {
+    let mut rows = Vec::new();
+    let mut start = 0;
+    let mut used = 0;
+    for (i, &w) in widths.iter().enumerate() {
+        let need = if used == 0 { w } else { used + ACTION_GAP + w };
+        if used > 0 && need > max {
+            rows.push((start, i));
+            start = i;
+            used = w;
+        } else {
+            used = need;
+        }
+    }
+    if start < widths.len() {
+        rows.push((start, widths.len()));
+    }
+    rows
+}
+
+/// Высота, которую занимают строки кнопок вместе с зазором сверху.
+fn action_h(rows: usize) -> i32 {
+    if rows == 0 { 0 } else { ACTION_GAP + rows as i32 * ACTION_H + (rows as i32 - 1) * ACTION_GAP }
+}
+
 /// место под картинку уведомления: её размер, вписанный в IMG_W×IMG_H
 fn img_size(img: &Img) -> (i32, i32) {
     let (w, h) = (img.w.max(1), img.h.max(1));
@@ -99,8 +130,11 @@ fn card_h(ui_f: &mut font::Fonts, n: &Note) -> i32 {
         body += 3 + ui_f.wrap_height(PX, &n.body, tw, 4);
     }
     h += body.max(ih);
-    if n.actions.iter().any(|a| a.0 != "default") {
-        h += 6 + 22;
+    let acts: Vec<i32> = n.actions.iter().filter(|a| a.0 != "default")
+        .map(|(_, label)| (ui_f.width(PX, label) + 20).min(W - 24))
+        .collect();
+    if !acts.is_empty() {
+        h += action_h(action_rows(&acts, W - 24).len());
     }
     h + 22
 }
@@ -205,12 +239,19 @@ pub fn draw_card(ui: &mut Ui, n: &Note, r: R, close: bool) {
     y = y.max(r.y + 24 + ih);
     let acts: Vec<&(String, String)> = n.actions.iter().filter(|a| a.0 != "default").collect();
     if !acts.is_empty() {
-        y += 6;
-        let mut ax = r.x;
-        for (k, label) in acts {
-            let bw = ui.w(PX, label) + 20;
-            ui.button(R::new(ax, y, bw, 22), label, "", Tone::Plain, false, true, Act::NotifAct(n.id, k.clone()));
-            ax += bw + 6;
+        y += ACTION_GAP;
+        let widths: Vec<i32> = acts.iter()
+            .map(|(_, label)| (ui.w(PX, label) + 20).min(r.w))
+            .collect();
+        for (a, b) in action_rows(&widths, r.w) {
+            let mut ax = r.x;
+            for (i, (k, label)) in acts[a..b].iter().enumerate() {
+                let bw = widths[a + i];
+                let shown = ui.f.elide(PX, label, (bw - 8).max(0));
+                ui.button(R::new(ax, y, bw, ACTION_H), &shown, "", Tone::Plain, false, true, Act::NotifAct(n.id, k.clone()));
+                ax += bw + ACTION_GAP;
+            }
+            y += ACTION_H + ACTION_GAP;
         }
     }
 }
@@ -477,5 +518,37 @@ impl App {
             }
         }
         self.dirty(&SKind::Osd);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_rows_wrap_within_card() {
+        assert!(action_rows(&[], 346).is_empty());
+        assert_eq!(action_rows(&[100, 100, 100], 220), vec![(0, 2), (2, 3)]);
+        assert_eq!(action_rows(&[100, 100], 220), vec![(0, 2)]);
+        assert_eq!(action_rows(&[346], 346), vec![(0, 1)]);
+        assert_eq!(action_rows(&[120, 120, 120, 120], 346), vec![(0, 2), (2, 4)]);
+    }
+
+    #[test]
+    fn action_rows_never_overflow() {
+        // сумма ширин кнопок плюс зазоры в каждой строке не превышает доступную ширину
+        let widths = [90, 140, 70, 130, 60];
+        let max = W - 24;
+        for (a, b) in action_rows(&widths, max) {
+            let used = widths[a..b].iter().sum::<i32>() + ACTION_GAP * (b - a - 1) as i32;
+            assert!(used <= max, "row {a}..{b} is {used}px, max {max}");
+        }
+    }
+
+    #[test]
+    fn card_height_reserves_every_row() {
+        assert_eq!(action_h(0), 0);
+        assert_eq!(action_h(1), 28);
+        assert_eq!(action_h(2), 28 + ACTION_H + ACTION_GAP);
     }
 }
