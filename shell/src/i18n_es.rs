@@ -300,6 +300,7 @@ const ES: &[(&str, &str)] = &[
     ("bright", "vivo"),
     ("brightness", "brillo"),
     ("brightness keys", "teclas de brillo"),
+    ("external monitor brightness (DDC/CI)", "brillo de monitores externos (DDC/CI)"),
     ("brightness on screen", "brillo en pantalla"),
     ("bring back the programs and configs from before the last update (instant)", "recuperar los programas y configuraciones de antes de la última actualización (al instante)"),
     ("browser (Firefox, LibreWolf, Floorp, Zen)", "navegador (Firefox, LibreWolf, Floorp, Zen)"),

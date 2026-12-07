@@ -158,6 +158,8 @@ pub enum Msg {
     Mic(Vec<String>),
     /// яркость подсветки 0..1 (bright.rs); true — сменилась, показать OSD
     Bright(f32, bool),
+    /// мониторы с DDC/CI и их яркость (bright.rs ddc_scan); число — DDC_GEN на начало скана
+    Ddc(Vec<crate::bright::Ddc>, u64),
     Camera(Vec<String>),
     CastWho(u64, String),
     /// прицел niri: app-id выбранного окна (пусто — отменили)
@@ -261,6 +263,8 @@ pub struct State {
     pub mic: Vec<String>,
     /// доля яркости экрана (ноутбук; None — подсветки нет или ещё не менялась)
     pub bright: Option<f32>,
+    /// внешние мониторы с DDC/CI (bright.rs, ddcutil); пусто — их нет или ddcutil не поставлен
+    pub ddc: Vec<crate::bright::Ddc>,
     pub camera: Vec<String>,
     pub cast_asked: Vec<(u64, u32)>,
     pub audio: audio::AudioState,
@@ -493,6 +497,7 @@ impl State {
             curtain: None,
             mic: vec![],
             bright: None,
+            ddc: vec![],
             camera: vec![],
             cast_asked: vec![],
             audio: audio::AudioState::default(),
@@ -715,6 +720,7 @@ pub fn run() {
     media::spawn(tx.clone());
     net::spawn_bt(tx.clone());
     crate::bright::spawn(tx.clone());
+    crate::bright::ddc_scan(tx.clone());
     app.sleep_ack = Some(crate::sleep::spawn(tx.clone()));
     app.write_palette();
     crate::prefs::write_style(&app.st.set);

@@ -163,7 +163,8 @@ pub fn draw(ui: &mut Ui, st: &State, b: R) {
     let sx = card.right() + 12;
     let a = &st.audio;
     vslider(ui, R::new(sx, b.y, sw, top_h), if a.muted { "mute" } else { "speaker" }, a.volume as f32, a.muted, Act::CtlVol);
-    vslider(ui, R::new(sx + sw + GAP, b.y, sw, top_h), "sun", st.bright.unwrap_or(0.0), st.bright.is_none(), if st.bright.is_some() { Act::CtlBright } else { Act::Block });
+    let bv = crate::bright::shown(st);
+    vslider(ui, R::new(sx + sw + GAP, b.y, sw, top_h), "sun", bv.unwrap_or(0.0), bv.is_none(), if bv.is_some() { Act::CtlBright } else { Act::Block });
     // плитки: квадраты по центру ряда, одни значки
     for (i, (k, _, icon)) in tiles.into_iter().enumerate() {
         let rr = at(i);
@@ -252,9 +253,12 @@ impl App {
                 self.st.audio.volume = frac as f64;
                 crate::audio::set_volume(frac as f64);
             }
+            // все экраны разом: подсветка и мониторы с DDC/CI
             Act::CtlBright => {
-                self.st.bright = Some(frac.max(0.01));
-                crate::bright::set(frac);
+                crate::bright::change_all(&mut self.st, |_| frac);
+                if self.st.set.on_bar("bright") {
+                    self.dirty(&SKind::Bar);
+                }
             }
             _ => return,
         }

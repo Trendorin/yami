@@ -300,6 +300,7 @@ const DE: &[(&str, &str)] = &[
     ("bright", "hell"),
     ("brightness", "Helligkeit"),
     ("brightness keys", "Helligkeitstasten"),
+    ("external monitor brightness (DDC/CI)", "Helligkeit externer Monitore (DDC/CI)"),
     ("brightness on screen", "Helligkeit auf dem Bildschirm"),
     ("bring back the programs and configs from before the last update (instant)", "Programme und Konfigurationen von vor dem letzten Update zurückholen (sofort)"),
     ("browser (Firefox, LibreWolf, Floorp, Zen)", "Browser (Firefox, LibreWolf, Floorp, Zen)"),

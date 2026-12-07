@@ -9,6 +9,7 @@ has its Russian line in CHANGELOG.ru.md: `tools/check.sh` checks that.
 
 ## Unreleased
 
+- External monitors' brightness (#38): with `ddcutil` installed, the display popup gets a slider for every monitor with DDC/CI, and the control panel's slider, the scroll wheel over the bar's display icon, the brightness keys and `yami msg bright` change the laptop screen and every such monitor at once. A desktop without a backlight gets a working brightness slider and OSD. `ddcutil` is slow (up to a second per monitor), so monitors are looked for at login and whenever the display popup or the control panel opens, never polled.
 - Updates: when the network broke off while switching to the new version, the updater's own copy of the sources was left half taken apart, and every later update refused with «has local edits» (an update to 3.0.0 could stay stuck this way). The switch now puts the copy back at once, and the leftovers of one cut short (a logout, a dead battery) are cleared by the next update. Stuck on an older version with that message: `git -C ~/.local/share/yami/src reset --hard`, then update again.
 - The sound popup switches the output's port (#37, by dznass-cmd): speakers or headphones of one sound card, right under the outputs, when the card has two that can play (headphones not plugged in are not offered).
 - `yami msg launcher TEXT` opens the launcher with TEXT already typed in (#37, by dznass-cmd): a key can open the settings search (`?`), files (`/`) or a command (`>`) right away.

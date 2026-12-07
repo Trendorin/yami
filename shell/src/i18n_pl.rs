@@ -300,6 +300,7 @@ const PL: &[(&str, &str)] = &[
     ("bright", "jaskrawy"),
     ("brightness", "jasność"),
     ("brightness keys", "klawisze jasności"),
+    ("external monitor brightness (DDC/CI)", "jasność monitorów zewnętrznych (DDC/CI)"),
     ("brightness on screen", "jasność na ekranie"),
     ("bring back the programs and configs from before the last update (instant)", "przywróć programy i konfiguracje sprzed ostatniej aktualizacji (od razu)"),
     ("browser (Firefox, LibreWolf, Floorp, Zen)", "przeglądarka (Firefox, LibreWolf, Floorp, Zen)"),

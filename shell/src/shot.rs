@@ -93,6 +93,7 @@ const TARGETS: &[&str] = &[
     "widget:script",
     "widget:script-none",
     "popup:weather",
+    "popup:bright",
     "popup:weather-none",
     "notif",
     "notif:shot",
@@ -553,6 +554,11 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
                 st.audio.ready = true;
                 st.bright = Some(0.4);
                 st.set.dnd = true;
+            }
+            if arg == "bright" {
+                // ноутбук и внешний монитор с DDC/CI: оба ползунка (#38)
+                st.bright = Some(0.7);
+                st.ddc = vec![crate::bright::Ddc { bus: 6, out: "DP-1".into(), model: "DELL U2415".into(), max: 100, val: 0.45 }];
             }
             if arg == "sound" {
                 // два выхода и два микрофона: видны оба списка выбора (#10); у выхода два разъёма

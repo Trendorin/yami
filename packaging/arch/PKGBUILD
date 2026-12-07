@@ -19,7 +19,7 @@ package_yami-shell-bin() {
   depends=(niri pam polkit libxkbcommon gcc-libs glibc)
   optdepends=('yami-files-bin: file manager and the file dialog' 'yami-view-bin: images' 'yami-play-bin: video and music'
     'yami-shot-bin: screenshots' 'yami-greet-bin: login screen'
-    'grim: screenshots' 'wl-clipboard: clipboard' 'cliphist: clipboard history' 'playerctl: music' 'brightnessctl: brightness'
+    'grim: screenshots' 'wl-clipboard: clipboard' 'cliphist: clipboard history' 'playerctl: music' 'brightnessctl: brightness' 'ddcutil: external monitor brightness'
     'wlsunset: night light' 'kitty: the terminal yami restyles' 'udisks2: automount of drives' 'gvfs: phones and cameras')
   provides=(yami-shell) conflicts=(yami-shell)
   _put yami-shell

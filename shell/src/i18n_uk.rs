@@ -300,6 +300,7 @@ const UK: &[(&str, &str)] = &[
     ("bright", "яскравий"),
     ("brightness", "яскравість"),
     ("brightness keys", "клавіші яскравості"),
+    ("external monitor brightness (DDC/CI)", "яскравість зовнішніх моніторів (DDC/CI)"),
     ("brightness on screen", "яскравість на екрані"),
     ("bring back the programs and configs from before the last update (instant)", "повернути програми й конфіги до останнього оновлення (миттєво)"),
     ("browser (Firefox, LibreWolf, Floorp, Zen)", "браузер (Firefox, LibreWolf, Floorp, Zen)"),

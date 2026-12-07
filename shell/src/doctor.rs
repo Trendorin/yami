@@ -20,6 +20,7 @@ const DEPS: &[(&str, &str, &str, bool)] = &[
     ("playerctl", "музыка в баре", "music in the bar", false),
     ("nmcli", "Wi-Fi", "Wi-Fi", false),
     ("brightnessctl", "яркость с клавиш", "brightness keys", false),
+    ("ddcutil", "яркость внешних мониторов (DDC/CI)", "external monitor brightness (DDC/CI)", false),
     ("fc-match", "шрифты", "fonts", false),
     ("curl", "обложки музыки из сети", "album covers from the web", false),
     ("xdg-open", "открыть файл настроек", "opening the settings file", false),

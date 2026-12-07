@@ -151,6 +151,207 @@ pub fn spawn(tx: Sender<Msg>) {
     });
 }
 
+// ── внешние мониторы: DDC/CI через ddcutil ─────────────────────────────────────────────────────
+// У настольного монитора подсветки в /sys нет — яркость меняет сам монитор по команде DDC/CI (шина
+// i2c видеовыхода). ddcutil нет или нет доступа к /dev/i2c-* (модуль i2c-dev, группа i2c или udev-правило
+// пакета) — список пуст, и всё как раньше. Опроса нет: список и значения читаются при старте и при
+// открытии всплывашки экрана или панели управления; ddcutil медленный (до секунды на монитор), поэтому
+// всё — в нитях, а значения ползунка копятся, как у подсветки.
+
+/// монитор с DDC/CI: шина i2c, выход (как у niri: DP-1), модель, доля яркости, максимум VCP 10
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ddc {
+    pub bus: u32,
+    pub out: String,
+    pub model: String,
+    pub max: u32,
+    pub val: f32,
+}
+
+impl Ddc {
+    /// подпись ползунка: выход, а без него — модель
+    pub fn label(&self) -> String {
+        match (self.out.is_empty(), self.model.is_empty()) {
+            (false, false) => format!("{} · {}", self.out, self.model),
+            (false, true) => self.out.clone(),
+            (true, false) => self.model.clone(),
+            (true, true) => format!("i2c-{}", self.bus),
+        }
+    }
+}
+
+/// `ddcutil detect --brief`: блоки «Display N» (у «Invalid display» DDC нет) → (шина, выход, модель)
+fn parse_detect(s: &str) -> Vec<(u32, String, String)> {
+    let mut v = vec![];
+    let mut cur: Option<(u32, String, String)> = None;
+    let mut ok = false;
+    for l in s.lines() {
+        if !l.starts_with(' ') && !l.trim().is_empty() {
+            if let Some(c) = cur.take().filter(|_| ok) {
+                v.push(c);
+            }
+            ok = l.starts_with("Display ");
+            cur = Some((u32::MAX, String::new(), String::new()));
+            continue;
+        }
+        let Some(c) = cur.as_mut() else { continue };
+        let Some((k, val)) = l.trim().split_once(':') else { continue };
+        let val = val.trim();
+        match k {
+            "I2C bus" => c.0 = val.rsplit('-').next().and_then(|n| n.parse().ok()).unwrap_or(u32::MAX),
+            // card1-DP-1 → DP-1, как зовёт выход niri
+            "DRM connector" => c.1 = val.split_once('-').map_or(val, |(_, o)| o).to_string(),
+            // «GSM:LG ULTRAGEAR:SERIAL» — производитель:модель:серийник
+            "Monitor" => c.2 = val.split(':').nth(1).unwrap_or(val).trim().to_string(),
+            _ => {}
+        }
+    }
+    if let Some(c) = cur.filter(|_| ok) {
+        v.push(c);
+    }
+    v.retain(|c| c.0 != u32::MAX);
+    v
+}
+
+/// `ddcutil getvcp 10 --brief`: «VCP 10 C 50 100» → (текущее, максимум)
+fn parse_vcp(s: &str) -> Option<(u32, u32)> {
+    let w: Vec<&str> = s.lines().find(|l| l.starts_with("VCP 10 "))?.split_whitespace().collect();
+    match w.as_slice() {
+        ["VCP", "10", "C", cur, max] => Some((cur.parse().ok()?, max.parse().ok().filter(|m| *m > 0)?)),
+        _ => None,
+    }
+}
+
+fn ddcutil(args: &[&str]) -> Option<String> {
+    let o = std::process::Command::new("ddcutil").args(args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+static DDC_SCAN: AtomicBool = AtomicBool::new(false);
+/// растёт с каждой установкой яркости монитора: скан, начатый раньше, не затирает новое значение
+pub static DDC_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// найти мониторы с DDC/CI и их яркость → Msg::Ddc; без ddcutil — ничего, второй скан поверх идущего — тоже
+pub fn ddc_scan(tx: Sender<Msg>) {
+    if !crate::doctor::which("ddcutil") || DDC_SCAN.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("ddc".into()).spawn(move || {
+        let gen = DDC_GEN.load(Ordering::SeqCst);
+        let found = ddcutil(&["detect", "--brief"]).map(|s| parse_detect(&s)).unwrap_or_default();
+        let list: Vec<Ddc> = found
+            .into_iter()
+            .filter_map(|(bus, out, model)| {
+                let (cur, max) = parse_vcp(&ddcutil(&["--bus", &bus.to_string(), "getvcp", "10", "--brief"])?)?;
+                Some(Ddc { bus, out, model, max, val: (cur as f32 / max as f32).clamp(0.0, 1.0) })
+            })
+            .collect();
+        DDC_SCAN.store(false, Ordering::SeqCst);
+        let _ = tx.send(Msg::Ddc(list, gen));
+    });
+}
+
+static DDC_WANT: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
+static DDC_BUSY: AtomicBool = AtomicBool::new(false);
+
+/// поставить яркость монитора; как у подсветки: нить берёт последнее значение каждой шины
+pub fn ddc_set(d: &Ddc) {
+    DDC_GEN.fetch_add(1, Ordering::SeqCst);
+    let raw = (d.val.clamp(0.0, 1.0) * d.max as f32).round() as u32;
+    if let Ok(mut w) = DDC_WANT.lock() {
+        w.retain(|(b, _)| *b != d.bus);
+        w.push((d.bus, raw));
+    }
+    if DDC_BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(|| loop {
+        let next = DDC_WANT.lock().ok().and_then(|mut w| (!w.is_empty()).then(|| w.remove(0)));
+        let Some((bus, raw)) = next else {
+            DDC_BUSY.store(false, Ordering::SeqCst);
+            if DDC_WANT.lock().is_ok_and(|w| !w.is_empty()) && !DDC_BUSY.swap(true, Ordering::SeqCst) {
+                continue;
+            }
+            return;
+        };
+        let _ = ddcutil(&["--bus", &bus.to_string(), "setvcp", "10", &raw.to_string()]);
+    });
+}
+
+/// яркость для OSD, бара и панели управления: подсветка, а без неё — первый монитор с DDC/CI
+pub fn shown(st: &crate::app::State) -> Option<f32> {
+    st.bright.or_else(|| st.ddc.first().map(|d| d.val))
+}
+
+/// все экраны разом (клавиши, `msg bright`, панель управления, колесо над значком бара): подсветка
+/// и каждый монитор с DDC/CI получают f(своя доля); false — менять нечего
+pub fn change_all(st: &mut crate::app::State, f: impl Fn(f32) -> f32) -> bool {
+    let mut any = false;
+    if let Some(v) = st.bright {
+        let n = f(v).clamp(0.01, 1.0);
+        st.bright = Some(n);
+        set(n);
+        any = true;
+    }
+    for d in &mut st.ddc {
+        d.val = f(d.val).clamp(0.0, 1.0);
+        ddc_set(d);
+        any = true;
+    }
+    any
+}
+
+pub fn step_all(st: &mut crate::app::State, delta: f32) -> bool {
+    change_all(st, |v| v + delta)
+}
+
+impl crate::app::App {
+    pub fn bright_cmd(&mut self, arg: &str) {
+        let a = arg.trim();
+        let delta = match a {
+            "up" => Some(0.05),
+            "down" => Some(-0.05),
+            _ => a.trim_end_matches('%').parse::<f32>().ok().map(|n| n / 100.0),
+        };
+        let Some(d) = delta else { return };
+        let changed = if matches!(a, "up" | "down") || a.starts_with('+') || a.starts_with('-') {
+            step_all(&mut self.st, d)
+        } else {
+            change_all(&mut self.st, |_| d)
+        };
+        if changed {
+            self.bright_changed(true);
+        }
+    }
+
+    /// яркость сменили отсюда: перерисовать, что её показывает; osd — показать OSD, если панели не видно
+    pub fn bright_changed(&mut self, osd: bool) {
+        if self.st.popup_is("bright") || self.st.popup_is("control") {
+            self.dirty(&crate::app::SKind::Popup);
+        } else if osd && self.st.set.osd_bright {
+            self.show_osd("bright");
+        }
+        if self.st.set.on_bar("bright") {
+            self.dirty(&crate::app::SKind::Bar);
+        }
+    }
+
+    /// список мониторов с DDC/CI из нити; установка после начала скана — оставить свои значения
+    pub fn ddc_found(&mut self, mut list: Vec<Ddc>, gen: u64) {
+        if gen != DDC_GEN.load(Ordering::SeqCst) {
+            for d in &mut list {
+                if let Some(o) = self.st.ddc.iter().find(|o| o.bus == d.bus) {
+                    d.val = o.val;
+                }
+            }
+        }
+        if list != self.st.ddc {
+            self.st.ddc = list;
+            self.bright_changed(false);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// хеш подсистемы, как его считает libudev (MurmurHash2, seed 0) — тот же, что в yami-agents
@@ -185,5 +386,38 @@ mod tests {
     fn devpath_from_message() {
         let m = b"libudev\0\xfe\xed\xca\xfe....ACTION=change\0DEVPATH=/devices/pci0000:00/0000:00:02.0/drm/card1/card1-eDP-1/intel_backlight\0SUBSYSTEM=backlight\0";
         assert_eq!(super::devpath(m).as_deref(), Some("/devices/pci0000:00/0000:00:02.0/drm/card1/card1-eDP-1/intel_backlight"));
+    }
+
+    #[test]
+    fn step_all_updates_sysfs() {
+        let mut st = crate::app::State::new(Default::default(), Default::default());
+        st.bright = Some(0.5);
+        assert!(super::step_all(&mut st, 0.05));
+        assert!((st.bright.unwrap() - 0.55).abs() < 0.001);
+    }
+
+    #[test]
+    fn step_all_reaches_ddc_monitors() {
+        let mut st = crate::app::State::new(Default::default(), Default::default());
+        assert!(!super::step_all(&mut st, 0.05));
+        st.ddc = vec![super::Ddc { bus: 99, out: "DP-1".into(), model: String::new(), max: 100, val: 0.98 }];
+        assert!(super::step_all(&mut st, 0.05));
+        assert_eq!(st.ddc[0].val, 1.0);
+        assert_eq!(super::shown(&st), Some(1.0));
+        super::DDC_WANT.lock().unwrap().clear();
+    }
+
+    #[test]
+    fn ddcutil_detect() {
+        let s = "Display 1\n   I2C bus:  /dev/i2c-6\n   DRM connector:           card1-DP-1\n   Monitor:                 GSM:LG ULTRAGEAR:0x0001\n\nInvalid display\n   I2C bus:  /dev/i2c-4\n   DRM connector:           card1-eDP-1\n   Monitor:                 BOE::\n\nDisplay 2\n   I2C bus:  /dev/i2c-7\n   DRM connector:           card1-HDMI-A-1\n   Monitor:                 DEL:DELL U2415:XYZ\n";
+        assert_eq!(super::parse_detect(s), vec![(6, "DP-1".into(), "LG ULTRAGEAR".into()), (7, "HDMI-A-1".into(), "DELL U2415".into())]);
+        assert_eq!(super::parse_detect("No displays found.\n"), vec![]);
+    }
+
+    #[test]
+    fn ddcutil_getvcp() {
+        assert_eq!(super::parse_vcp("VCP 10 C 50 100\n"), Some((50, 100)));
+        assert_eq!(super::parse_vcp("VCP 10 ERR\n"), None);
+        assert_eq!(super::parse_vcp("VCP 10 C 50 0\n"), None);
     }
 }
