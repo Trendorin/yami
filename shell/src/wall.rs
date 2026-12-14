@@ -206,8 +206,8 @@ fn dim(i: &mut RgbaImage, bg: C, k: f32) {
     let (r, g, b) = bg.rgbf();
     let to = [r * 255.0, g * 255.0, b * 255.0];
     for p in i.pixels_mut() {
-        for c in 0..3 {
-            p.0[c] = (p.0[c] as f32 + (to[c] - p.0[c] as f32) * k).round() as u8;
+        for (c, t) in to.iter().enumerate() {
+            p.0[c] = (p.0[c] as f32 + (t - p.0[c] as f32) * k).round() as u8;
         }
     }
 }

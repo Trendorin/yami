@@ -274,6 +274,7 @@ Settings → terminal offers three Kitty profiles and two Yami Fastfetch layouts
 |---|---|---|
 | `stacking` | `false` | «desk» mode: every window floats, the shell draws title bars |
 | `focusFollowsMouse` | `true` | the window under the pointer gets the keyboard (settings → windows): niri's `focus-follows-mouse` in tiling (never in desk mode), Hyprland's `follow_mouse`. A flag set in yami's niri part cannot be switched off in your own config.kdl, so it is a setting |
+| `edgeScroll` | `false` | with focus follows mouse, the pointer at the screen edge scrolls the strip to the neighbouring column (niri `focus-follows-mouse` without `max-scroll-amount`; off writes `max-scroll-amount="0%"`, which never scrolls). Only works while `focusFollowsMouse` is on, and the neighbour must be visible under the pointer at the edge — a column that reaches the edge leaves nothing to focus |
 | `touchpadTap` | `true` | a light touch on the touchpad clicks (settings → windows): niri's `tap`, Hyprland's `tap-to-click` |
 | `touchpadNatural` | `true` | natural scrolling on the touchpad: niri's `natural-scroll`, Hyprland's `natural_scroll` |
 | `titlebars` | `true` | title bars and the resize corner in desk mode. Desk mode focuses a window on click (and raises it); focus follows the mouse only in tiling |

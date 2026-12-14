@@ -541,6 +541,8 @@ pub(crate) fn tab_windows(ui: &mut Ui, st: &State, b: R) {
     y = title(ui, b.x, y, b.w, "мышь и тачпад");
     ui.toggle(R::new(b.x, y, b.w, 40), "фокус за мышью", "окно под курсором получает клавиатуру; без него — по щелчку", s.focus_follows_mouse, Act::SBool("focus_follows_mouse"));
     y += 46;
+    ui.toggle(R::new(b.x, y, b.w, 40), "листать у края экрана", "вести мышь к краю — соседняя колонка входит в вид", s.edge_scroll, Act::SBool("edge_scroll"));
+    y += 46;
     ui.toggle(R::new(b.x, y, half, 40), "касание — щелчок", "лёгкое касание тачпада", s.touchpad_tap, Act::SBool("touchpad_tap"));
     ui.toggle(R::new(b.x + half + 20, y, half, 40), "естественная прокрутка", "тачпад листает, как телефон", s.touchpad_natural, Act::SBool("touchpad_natural"));
     y += 50;

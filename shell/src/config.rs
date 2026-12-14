@@ -161,6 +161,8 @@ pub struct Settings {
     pub stacking: bool,
     /// фокус за мышью в ленте (у niri флаг из include своим конфигом не выключить — потому настройка)
     pub focus_follows_mouse: bool,
+    /// фокус за мышью листает ленту: мышь у края экрана доводит соседнюю колонку в вид (niri: без max-scroll-amount)
+    pub edge_scroll: bool,
     /// тачпад: касание = щелчок, «естественная» прокрутка (флаги niri из include тоже не снять)
     pub touchpad_tap: bool,
     pub touchpad_natural: bool,
@@ -574,6 +576,7 @@ impl Default for Settings {
             niri_screens: true,
             stacking: false,
             focus_follows_mouse: true,
+            edge_scroll: false,
             touchpad_tap: true,
             touchpad_natural: true,
             titlebars: true,

@@ -164,6 +164,7 @@ impl App {
                     "dnd" => s.dnd = !s.dnd,
                     "float_media" => s.float_media = !s.float_media,
                     "focus_follows_mouse" => s.focus_follows_mouse = !s.focus_follows_mouse,
+                    "edge_scroll" => s.edge_scroll = !s.edge_scroll,
                     "touchpad_tap" => s.touchpad_tap = !s.touchpad_tap,
                     "touchpad_natural" => s.touchpad_natural = !s.touchpad_natural,
                     "dock" => s.dock = !s.dock,
