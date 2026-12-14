@@ -1248,6 +1248,8 @@ const PAIRS: &[(&str, &str)] = &[
     ("ищу мониторы…", "looking for monitors…"),
     ("фокус за мышью", "focus follows the mouse"),
     ("окно под курсором получает клавиатуру; без него — по щелчку", "the window under the pointer gets the keyboard; without it, a click does"),
+    ("листать у края экрана", "edge scrolling"),
+    ("вести мышь к краю — соседняя колонка входит в вид", "the pointer at the screen edge scrolls to the next column"),
     ("мышь и тачпад", "mouse and touchpad"),
     ("касание — щелчок", "tap to click"),
     ("лёгкое касание тачпада", "a light touch on the touchpad"),
