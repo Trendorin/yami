@@ -425,6 +425,7 @@ const UK: &[(&str, &str)] = &[
     ("channel", "канал"),
     ("channel, signatures, schedule: settings → updates or yami config set updateChannel main", "канал, підписи, розклад: налаштування → оновлення або yami config set updateChannel main"),
     ("charging", "заряджається"),
+    ("swap", "підкачка"),
     ("check", "перевірити"),
     ("check by itself", "перевіряти самостійно"),
     ("check dependencies and services, say what is missing", "перевірити залежності й служби, сказати, чого бракує"),

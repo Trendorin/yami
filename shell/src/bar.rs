@@ -369,22 +369,30 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
             ui.zone(r, Act::Popup("sys"), Cur::Pointer);
             w
         }
-        "cpu" | "ram" | "temp" | "gpu" | "disk" => {
+        "cpu" | "ram" | "swap" | "temp" | "gpu" | "disk" => {
             // видеокарту нечем спросить (нет amdgpu и nvidia-smi) — модуля нет
             if m == "gpu" && !st.sys.has_gpu {
                 return 0;
             }
             let s = &st.sys;
+            // подкачки нет вообще — модуля нет
+            if m == "swap" && s.swap_total <= 0.0 && s.zram_total <= 0.0 {
+                return 0;
+            }
             let (label, v, txt, hot) = match m {
                 "cpu" => ("цп", s.cpu, format!("{}%", (s.cpu * 100.0).round()), s.cpu > 0.85),
                 "ram" => ("озу", s.mem, format!("{}%", (s.mem * 100.0).round()), s.mem > 0.85),
+                "swap" => {
+                    let (lab, v) = if s.zram_total > 0.0 { ("zram", (s.zram_used / s.zram_total) as f32) } else { ("подкачка", s.swap) };
+                    (lab, v, format!("{}%", (v * 100.0).round()), v > 0.85)
+                }
                 // спящую дискретку ноутбука не будим (sys.rs): «сон» вместо цифр
                 "gpu" if s.gpu_sleep => ("гп", 0.0, crate::i18n::tr("сон").to_string(), false),
                 "gpu" => ("гп", s.gpu_load, format!("{}%", (s.gpu_load * 100.0).round()), s.gpu_load > 0.95 || s.gpu_temp > 85.0),
                 "disk" => ("диск", s.disk, format!("{}%", (s.disk * 100.0).round()), s.disk > 0.9),
                 _ => ("t°", (s.temp / 100.0).min(1.0), format!("{}°", s.temp.round()), s.temp > 80.0),
             };
-            let lw = ui.w(PX, label);
+            let lw = ui.w(PX, crate::i18n::tr(label));
             // у диска истории нет: «график» — шкалой
             let style = if m == "disk" && st.set.cpu_style == "graph" { "gauge" } else { st.set.cpu_style.as_str() };
             let gw = if style == "number" { 0 } else { 48 };
@@ -401,6 +409,7 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
                 let src = match m {
                     "cpu" => "cpu",
                     "ram" => "ram",
+                    "swap" => "swap",
                     "gpu" => "gpu_load",
                     _ => "temp",
                 };
@@ -872,15 +881,22 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             }
             22
         }
-        "cpu" | "ram" | "temp" | "gpu" | "disk" => {
+        "cpu" | "ram" | "swap" | "temp" | "gpu" | "disk" => {
             if m == "gpu" && !st.sys.has_gpu {
                 return 0;
             }
             let s = &st.sys;
+            if m == "swap" && s.swap_total <= 0.0 && s.zram_total <= 0.0 {
+                return 0;
+            }
             // подпись — значком: слово на любом языке в столбец шириной 31 px не влезает
             let (icon, v, txt, hot) = match m {
                 "cpu" => ("cpu", s.cpu, format!("{}", (s.cpu * 100.0).round()), s.cpu > 0.85),
                 "ram" => ("ram", s.mem, format!("{}", (s.mem * 100.0).round()), s.mem > 0.85),
+                "swap" => {
+                    let v = if s.zram_total > 0.0 { (s.zram_used / s.zram_total) as f32 } else { s.swap };
+                    ("ram", v, format!("{}", (v * 100.0).round()), v > 0.85)
+                }
                 "gpu" if s.gpu_sleep => ("screen", 0.0, "z".to_string(), false),
                 "gpu" => ("screen", s.gpu_load, format!("{}", (s.gpu_load * 100.0).round()), s.gpu_load > 0.95 || s.gpu_temp > 85.0),
                 "disk" => ("save", s.disk, format!("{}", (s.disk * 100.0).round()), s.disk > 0.9),
@@ -911,6 +927,7 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
                     let src = match m {
                         "cpu" => "cpu",
                         "ram" => "ram",
+                        "swap" => "swap",
                         "gpu" => "gpu_load",
                         _ => "temp",
                     };

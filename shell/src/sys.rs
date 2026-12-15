@@ -39,6 +39,12 @@ pub struct Sys {
     pub mem_used: f64,
     pub mem_total: f64,
     pub swap: f32,
+    /// подкачка целиком (SwapTotal/SwapFree из meminfo), ГБ
+    pub swap_used: f64,
+    pub swap_total: f64,
+    /// zram-подкачка (/dev/zram* в /proc/swaps), ГБ; ноль — zram нет
+    pub zram_used: f64,
+    pub zram_total: f64,
     pub temp: f32,
     pub gpu_temp: f32,
     pub gpu_load: f32,
@@ -49,6 +55,8 @@ pub struct Sys {
     pub ip: String,
     pub h_cpu: Series,
     pub h_mem: Series,
+    /// доля использованной подкачки (zram, если есть, иначе всей) — источник `swap` графиков
+    pub h_swap: Series,
     pub h_temp: Series,
     pub h_gpu: Series,
     /// загрузка видеокарты (модуль `gpu` в баре со стилем «график»)
@@ -290,9 +298,30 @@ impl Sys {
             }
             let st = get("SwapTotal:");
             if st > 0.0 {
-                self.swap = (1.0 - get("SwapFree:") / st) as f32;
+                let free = get("SwapFree:");
+                self.swap = (1.0 - free / st) as f32;
+                self.swap_total = st / 1048576.0;
+                self.swap_used = (st - free) / 1048576.0;
+            } else {
+                self.swap = 0.0;
+                self.swap_total = 0.0;
+                self.swap_used = 0.0;
             }
         }
+        // zram отдельно от файла/раздела подкачки: /proc/swaps (Size/Used в КиБ)
+        let (mut z_used, mut z_total) = (0.0f64, 0.0f64);
+        if let Ok(sw) = fs::read_to_string("/proc/swaps") {
+            for line in sw.lines().skip(1) {
+                let f: Vec<&str> = line.split_whitespace().collect();
+                if f.len() < 4 || !f[0].contains("zram") {
+                    continue;
+                }
+                z_total += f[2].parse::<f64>().unwrap_or(0.0);
+                z_used += f[3].parse::<f64>().unwrap_or(0.0);
+            }
+        }
+        self.zram_total = z_total / 1048576.0;
+        self.zram_used = z_used / 1048576.0;
         if let Some(p) = &self.temp_path {
             if let Ok(v) = fs::read_to_string(p) {
                 self.temp = v.trim().parse::<f32>().unwrap_or(0.0) / 1000.0;
@@ -385,6 +414,7 @@ impl Sys {
         }
         self.h_cpu.push(self.cpu);
         self.h_mem.push(self.mem);
+        self.h_swap.push(if self.zram_total > 0.0 { (self.zram_used / self.zram_total) as f32 } else { self.swap });
         self.h_temp.push(self.temp);
         self.h_gpu.push(self.gpu_temp);
         if self.want_gpu {
@@ -398,6 +428,7 @@ impl Sys {
         // источник и «полная шкала» для графика
         match src {
             "ram" => (&self.h_mem, 1.0),
+            "swap" => (&self.h_swap, 1.0),
             "temp" => (&self.h_temp, 100.0),
             "gpu" => (&self.h_gpu, 100.0),
             "gpu_load" => (&self.h_gpu_load, 1.0),
