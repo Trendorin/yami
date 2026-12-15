@@ -373,6 +373,8 @@ const PT_BR: &[(&str, &str)] = &[
     ("channel", "canal"),
     ("channel, signatures, schedule: settings → updates or yami config set updateChannel main", "canal, assinaturas e agendamento: configurações → atualizações ou yami config set updateChannel main"),
     ("charging", "carregando"),
+    ("charge limit", "limite de carga"),
+    ("battery health: {}%", "saúde da bateria: {}%"),
     ("check", "verificar"),
     ("check by itself", "verificar automaticamente"),
     ("check dependencies and services, say what is missing", "verificar dependências e serviços e informar o que falta"),

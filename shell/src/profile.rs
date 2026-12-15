@@ -103,6 +103,18 @@ impl App {
         }
     }
 
+    /// фоновая запись предела заряда завершилась: показать фактическое значение сразу,
+    /// не дожидаясь опроса батареи (он раз в 5 с)
+    pub fn on_bat_limit(&mut self, v: Option<u8>) {
+        if let Some(b) = self.st.sys.bat.as_mut() {
+            if v.is_some() {
+                b.charge_limit = v;
+            }
+        }
+        self.dirty(&SKind::Popup);
+        self.dirty(&SKind::Bar);
+    }
+
     /// следующий (или предыдущий) профиль по кругу
     pub fn prof_step(&mut self, d: i32) {
         let ps: Vec<&str> = KINDS.iter().map(|k| k.0).filter(|k| self.st.prof.list.iter().any(|l| l == k)).collect();
@@ -120,5 +132,16 @@ impl App {
         self.dirty(&SKind::Bar);
         self.dirty(&SKind::Popup);
         refresh(Some(p), self.tx.clone());
+    }
+
+    pub fn bat_limit_set(&mut self, v: u8) {
+        // сразу показать выбор (как у профиля питания); фоновая нить подтвердит, а при отмене
+        // пароля вернёт фактическое значение сообщением BatLimit
+        if let Some(b) = self.st.sys.bat.as_mut() {
+            b.charge_limit = Some(v.clamp(50, 100));
+        }
+        crate::sys::set_charge_limit_async(v, self.tx.clone());
+        self.dirty(&SKind::Popup);
+        self.dirty(&SKind::Bar);
     }
 }

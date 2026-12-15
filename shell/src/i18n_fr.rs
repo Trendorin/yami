@@ -425,6 +425,8 @@ const FR: &[(&str, &str)] = &[
     ("channel", "canal"),
     ("channel, signatures, schedule: settings → updates or yami config set updateChannel main", "canal, signatures, calendrier : réglages → mises à jour ou yami config set updateChannel main"),
     ("charging", "en charge"),
+    ("charge limit", "limite de charge"),
+    ("battery health: {}%", "état de la batterie : {}%"),
     ("check", "vérifier"),
     ("check by itself", "vérifier tout seul"),
     ("check dependencies and services, say what is missing", "vérifier dépendances et services, dire ce qui manque"),

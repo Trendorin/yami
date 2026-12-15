@@ -264,6 +264,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("заряжается", "charging"),
     ("от сети", "on AC power"),
     ("от батареи", "on battery"),
+    ("предел заряда", "charge limit"),
     ("подключи зарядку", "plug in the charger"),
     ("неверный пароль", "wrong password"),
     ("пароль — от 8 до 63 символов", "the password is 8 to 63 characters"),
