@@ -305,6 +305,7 @@ impl App {
             Act::EditDone => self.set_editing(false),
             Act::LockField => {}
             Act::Prof(p) => self.prof_set(p),
+            Act::BatLimit(v) => self.bat_limit_set(v),
             Act::Disp(_) | Act::DispSel(_) | Act::DispDrag(_) => self.disp_click(&a),
             _ => {}
         }

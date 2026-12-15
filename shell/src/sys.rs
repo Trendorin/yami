@@ -1,6 +1,8 @@
 // Датчики: ЦП, память, температура, сеть, диск, батарея — раз в секунду прямо из /proc и /sys
 // (никаких процессов; только видеокарта NVIDIA — через nvidia-smi, у AMD всё есть в /sys). История по 120 точек — для графиков бара, всплывашек и виджетов.
 
+use crate::app::Msg;
+use calloop::channel::Sender;
 use std::collections::VecDeque;
 use std::fs;
 
@@ -98,6 +100,73 @@ pub struct Bat {
     /// от сети, но не заряжается: полная или держит порог (Full, Not charging)
     pub plugged: bool,
     pub mins: Option<u32>,
+    /// предел заряда в процентах (charge_control_end_threshold), если поддерживается
+    pub charge_limit: Option<u8>,
+    /// здоровье батареи в процентах: полная ёмкость к проектной (energy_full/design)
+    pub health: Option<u8>,
+}
+
+/// путь к порогу заряда батареи (если поддерживается ядром/прошивкой)
+pub fn charge_limit_path() -> Option<std::path::PathBuf> {
+    for e in fs::read_dir("/sys/class/power_supply").ok()?.flatten() {
+        let p = e.path();
+        let rd = |k: &str| fs::read_to_string(p.join(k)).map(|s| s.trim().to_string()).unwrap_or_default();
+        if rd("type") != "Battery" || rd("scope") == "Device" || rd("present") == "0" {
+            continue;
+        }
+        for k in ["charge_control_end_threshold", "charge_stop_threshold"] {
+            let f = p.join(k);
+            if fs::read_to_string(&f).ok().and_then(|s| s.trim().parse::<u8>().ok()).is_some() {
+                return Some(f);
+            }
+        }
+    }
+    None
+}
+
+fn write_charge_limit(v: u8) -> Result<(), String> {
+    let p = charge_limit_path().ok_or_else(|| "charge limit not supported".to_string())?;
+    let v = v.clamp(50, 100);
+    match fs::write(&p, format!("{v}\n")) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            // порог в sysfs обычно только для root: просим через polkit. Только из рабочей нити:
+            // ожидание пароля здесь заморозило бы сам шелл, а он же рисует окно polkit
+            use std::io::Write;
+            use std::process::{Command, Stdio};
+            let mut child = Command::new("pkexec")
+                .arg("tee")
+                .arg(&p)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = writeln!(stdin, "{v}");
+            }
+            let st = child.wait().map_err(|e| e.to_string())?;
+            if st.success() {
+                Ok(())
+            } else {
+                Err(format!("pkexec: {}", st.code().map(|c| c.to_string()).unwrap_or_else(|| "signal".into())))
+            }
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// поставить предел заряда в фоновой нити и сообщить фактическое значение в главный цикл
+pub fn set_charge_limit_async(v: u8, tx: Sender<Msg>) {
+    std::thread::spawn(move || {
+        if let Err(e) = write_charge_limit(v) {
+            eprintln!("charge limit: {e}");
+        }
+        let actual = charge_limit_path()
+            .and_then(|p| fs::read_to_string(p).ok())
+            .and_then(|s| s.trim().parse::<u8>().ok());
+        let _ = tx.send(Msg::BatLimit(actual));
+    });
 }
 
 /// заряд батарей системы (не мышек и наушников: у них scope=Device); несколько — по энергии,
@@ -107,13 +176,44 @@ fn read_bat() -> Option<Bat> {
     let (mut c_now, mut c_full, mut c_rate, mut c_cnt) = (0.0f64, 0.0f64, 0.0f64, 0usize);
     let (mut p_sum, mut p_cnt) = (0.0f64, 0usize);
     let (mut charging, mut plugged, mut discharging) = (false, false, false);
+    let mut charge_limit = None;
+    let (mut h_full, mut h_design) = (0.0f64, 0.0f64);
+    let (mut ac_seen, mut ac_online) = (false, false);
     for e in fs::read_dir("/sys/class/power_supply").ok()?.flatten() {
         let p = e.path();
         let rd = |k: &str| fs::read_to_string(p.join(k)).map(|s| s.trim().to_string()).unwrap_or_default();
-        if rd("type") != "Battery" || rd("scope") == "Device" || rd("present") == "0" {
+        if rd("type") != "Battery" {
+            // адаптер (Mains/USB…): есть ли он вообще и подаёт ли питание сейчас
+            if p.join("online").exists() {
+                ac_seen = true;
+                ac_online |= rd("online") == "1";
+            }
             continue;
         }
+        if rd("scope") == "Device" || rd("present") == "0" {
+            continue;
+        }
+        if charge_limit.is_none() {
+            for k in ["charge_control_end_threshold", "charge_stop_threshold"] {
+                if let Some(v) = fs::read_to_string(p.join(k)).ok().and_then(|s| s.trim().parse::<u8>().ok()) {
+                    charge_limit = Some(v);
+                    break;
+                }
+            }
+        }
         let num = |k: &str| rd(k).parse::<f64>().ok().filter(|v| v.is_finite());
+        // здоровье: полная ёмкость к проектной, сначала в µWh, иначе в µAh
+        let health_pair = match (num("energy_full"), num("energy_full_design")) {
+            (Some(f), Some(d)) if f > 0.0 && d > 0.0 => Some((f, d)),
+            _ => match (num("charge_full"), num("charge_full_design")) {
+                (Some(f), Some(d)) if f > 0.0 && d > 0.0 => Some((f, d)),
+                _ => None,
+            },
+        };
+        if let Some((f, d)) = health_pair {
+            h_full += f;
+            h_design += d;
+        }
         let pct_one = if let (Some(n), Some(f)) = (num("energy_now"), num("energy_full")) {
             if f <= 0.0 {
                 continue;
@@ -149,8 +249,10 @@ fn read_bat() -> Option<Bat> {
     if p_cnt == 0 {
         return None;
     }
-    // одна батарея разряжается, другая полная — значит, от батареи
-    let plugged = plugged && !discharging && !charging;
+    // от сети — по факту адаптера, когда он виден в sysfs: статус батареи на части драйверов
+    // (macsmc) говорит Discharging и при подключённой сети, если батарея у предела и не заряжается.
+    // Нет адаптеров в sysfs — прежняя логика по статусу (одна батарея разряжается, другая полная — от батареи)
+    let plugged = if ac_seen { ac_online } else { plugged && !discharging && !charging };
     let (pct, mins) = if e_cnt == p_cnt && e_full > 0.0 {
         let left = if charging { (e_full - e_now).max(0.0) } else { e_now };
         let m = (e_rate > 0.0 && (charging || discharging)).then(|| (left / e_rate * 60.0).round() as u32).filter(|m| *m > 0 && *m < 100 * 60);
@@ -162,7 +264,8 @@ fn read_bat() -> Option<Bat> {
     } else {
         ((p_sum / p_cnt as f64).round().clamp(0.0, 100.0) as u8, None)
     };
-    Some(Bat { pct, charging, plugged, mins })
+    let health = (h_design > 0.0).then(|| (h_full / h_design * 100.0).round().clamp(0.0, 100.0) as u8);
+    Some(Bat { pct, charging, plugged, mins, charge_limit, health })
 }
 
 fn find_temp() -> Option<String> {

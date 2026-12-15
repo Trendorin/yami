@@ -90,7 +90,12 @@ pub fn size(kind: &str, st: &State) -> (i32, i32) {
             Some(w) => (360, 44 + 36 + 70 + if w.days.is_empty() { 0 } else { 76 } + 4),
             None => (340, 44 + 36 + 40),
         },
-        "profile" => (340, 44 + if st.sys.bat.is_some() { 40 } else { 0 } + if st.prof.present { 36 * 3 + if st.prof.degraded.is_empty() { 0 } else { 26 } } else { 60 } + 30),
+        "profile" => (340, 44
+            + if st.sys.bat.is_some() { 40 } else { 0 }
+            + if st.sys.bat.and_then(|b| b.health).is_some() { 22 } else { 0 }
+            + if st.sys.bat.and_then(|b| b.charge_limit).is_some() { 54 } else { 0 }
+            + if st.prof.present { 36 * 3 + if st.prof.degraded.is_empty() { 0 } else { 26 } } else { 60 }
+            + 30),
         _ => (300, 200),
     }
 }
@@ -585,6 +590,23 @@ fn profile(ui: &mut Ui, st: &State, b: R) {
             ui.text_right(PX, R::new(b.x, y, b.w, 20), &left, t.text_faint);
         }
         y += 40;
+        if let Some(h) = bat.health {
+            let s = crate::tf!("состояние батареи: {}%", "battery health: {}%", "saúde da bateria: {}%", h);
+            ui.text_in(PX, R::new(b.x, y, b.w, 20), &s, if h < 80 { t.ember } else { t.text_dim });
+            y += 22;
+        }
+        if let Some(lim) = bat.charge_limit {
+            ui.text_in(PX, R::new(b.x, y, 160, 20), "предел заряда", t.text_dim);
+            ui.text_right(PX, R::new(b.x, y, b.w, 20), &format!("{lim}%"), t.text);
+            y += 22;
+            let opts: [(u8, &str); 4] = [(60, "60%"), (80, "80%"), (90, "90%"), (100, "100%")];
+            let bw = (b.w - 9) / 4;
+            for (i, (v, label)) in opts.iter().enumerate() {
+                let r = R::new(b.x + i as i32 * (bw + 3), y, bw, 24);
+                ui.button(r, label, "", Tone::Ghost, *v == lim, true, Act::BatLimit(*v));
+            }
+            y += 32;
+        }
     }
     if !p.present {
         ui.wrap(PX, R::new(b.x, y, b.w, 60), "power-profiles-daemon не запущен: установи его и включи (systemctl enable --now power-profiles-daemon)", t.text_faint, 3);

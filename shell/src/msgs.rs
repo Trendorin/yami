@@ -170,6 +170,7 @@ impl App {
             Msg::PrepareSleep => self.prepare_sleep(),
             Msg::Pam(ok) => self.on_pam(ok),
             Msg::Prof(p) => self.on_prof(p),
+            Msg::BatLimit(v) => self.on_bat_limit(v),
             Msg::Clip(lines) => {
                 self.st.launcher.clip_lines = lines;
                 self.st.launcher.refresh(&self.st.apps, &self.st.niri.wins);
