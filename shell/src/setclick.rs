@@ -118,6 +118,9 @@ impl App {
                     "scanlines" => s.scanlines = !s.scanlines,
                     "lock_sleep" => s.lock_sleep = !s.lock_sleep,
                     "osd_bright" => s.osd_bright = !s.osd_bright,
+                    "osd_volume" => s.osd_volume = !s.osd_volume,
+                    "osd_layout" => s.osd_layout = !s.osd_layout,
+                    "osd_curtain" => s.osd_curtain = !s.osd_curtain,
                     "icon_pixel" => s.icon_pixel = !s.icon_pixel,
                     "icon_tint" => s.icon_tint = !s.icon_tint,
                     "stacking" => {
