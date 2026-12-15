@@ -6,7 +6,7 @@ use crate::config::Widget;
 use crate::settings::cycle;
 use crate::theme::{parse_hex, PRESETS};
 use crate::ui::Act;
-use crate::widgets::{self, ANIMS, COLORS, SIZES, SOURCES, STYLES};
+use crate::widgets::{self, ALIGNS, ANIMS, COLORS, SIZES, SOURCES, STYLES};
 
 impl App {
     /// клики внутри настроек; true — обработано
@@ -621,6 +621,7 @@ impl App {
                         "anim" => cycle(ANIMS, &w.anim).to_string(),
                         "size" => cycle(SIZES, &w.size).to_string(),
                         "color" => cycle(COLORS, &w.color).to_string(),
+                        "align" => cycle(ALIGNS, &w.align).to_string(),
                         _ => String::new(),
                     };
                     widgets::set_opt(w, key, &v);
