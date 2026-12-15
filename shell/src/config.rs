@@ -102,6 +102,11 @@ impl Widget {
     }
 }
 
+/// методы клика тачпада: ключ — в конфиг niri/hyprland, подпись — для настроек
+pub const TOUCHPAD_CLICK_METHODS: &[(&str, &str)] = &[("clickfinger", "пальцами"), ("button-areas", "кнопкой снизу")];
+/// методы прокрутки тачпада: ключ — в конфиг niri, подпись — для настроек
+pub const TOUCHPAD_SCROLL_METHODS: &[(&str, &str)] = &[("two-finger", "двумя пальцами"), ("edge", "по краю"), ("on-button-down", "кнопкой")];
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -164,6 +169,18 @@ pub struct Settings {
     /// тачпад: касание = щелчок, «естественная» прокрутка (флаги niri из include тоже не снять)
     pub touchpad_tap: bool,
     pub touchpad_natural: bool,
+    /// тачпад: отключать при печати, тащить касанием, средняя кнопка тремя пальцами
+    pub touchpad_dwt: bool,
+    pub touchpad_drag: bool,
+    pub touchpad_middle: bool,
+    /// тачпад: clickfinger | button-areas; two-finger | edge | on-button-down; скорость -1..1
+    pub touchpad_click_method: String,
+    pub touchpad_scroll_method: String,
+    pub touchpad_accel: f32,
+    /// мышь: естественная прокрутка, для левши, скорость -1..1
+    pub pointer_natural: bool,
+    pub pointer_left: bool,
+    pub pointer_accel: f32,
     pub titlebars: bool,
     pub icon_theme: String,
     /// значки программ пиксельными: чистая сетка 16–30 клеток (yami-px pixelate)
@@ -576,6 +593,15 @@ impl Default for Settings {
             focus_follows_mouse: true,
             touchpad_tap: true,
             touchpad_natural: true,
+            touchpad_dwt: false,
+            touchpad_drag: true,
+            touchpad_middle: false,
+            touchpad_click_method: "clickfinger".into(),
+            touchpad_scroll_method: "two-finger".into(),
+            touchpad_accel: 0.0,
+            pointer_natural: false,
+            pointer_left: false,
+            pointer_accel: 0.0,
             titlebars: true,
             icon_theme: String::new(),
             icon_pixel: true,

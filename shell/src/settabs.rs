@@ -516,6 +516,36 @@ pub(crate) fn tab_dock(ui: &mut Ui, st: &State, b: R) {
     ui.text_in(PX, R::new(b.x, y + 36, b.w, 18), "щелчок — убрать · порядок и закрепление — ПКМ по значку в доке", t.text_faint);
 }
 
+pub(crate) fn tab_input(ui: &mut Ui, st: &State, b: R) {
+    if !crate::comp::niri() && !crate::comp::hyprland() {
+        let y = title(ui, b.x, b.y, b.w, "мышь и тачпад");
+        ui.wrap(PX, R::new(b.x, y, b.w, 60), "мышь и тачпад настраиваются в конфиге композитора", ui.t.text_faint, 3);
+        return;
+    }
+    let s = &st.set;
+    let half = (b.w - 20) / 2;
+    // у niri флаг из подключённого конфига своим не выключить — потому переключатели здесь
+    let mut y = title(ui, b.x, b.y, b.w, "мышь и тачпад");
+    ui.toggle(R::new(b.x, y, b.w, 40), "фокус за мышью", "окно под курсором получает клавиатуру; без него — по щелчку", s.focus_follows_mouse, Act::SBool("focus_follows_mouse"));
+    y += 46;
+    ui.toggle(R::new(b.x, y, half, 40), "касание — щелчок", "лёгкое касание тачпада", s.touchpad_tap, Act::SBool("touchpad_tap"));
+    ui.toggle(R::new(b.x + half + 20, y, half, 40), "естественная прокрутка", "тачпад листает, как телефон", s.touchpad_natural, Act::SBool("touchpad_natural"));
+    y += 46;
+    ui.toggle(R::new(b.x, y, half, 40), "отключать при печати", "молчит, пока печатаешь", s.touchpad_dwt, Act::SBool("touchpad_dwt"));
+    ui.toggle(R::new(b.x + half + 20, y, half, 40), "тащить касанием", "удерживая, двигать окна", s.touchpad_drag, Act::SBool("touchpad_drag"));
+    y += 46;
+    ui.toggle(R::new(b.x, y, half, 40), "средняя кнопка тремя пальцами", "трёхпальцевый щелчок", s.touchpad_middle, Act::SBool("touchpad_middle"));
+    ui.toggle(R::new(b.x + half + 20, y, half, 40), "естественная прокрутка мыши", "колесо листает, как телефон", s.pointer_natural, Act::SBool("pointer_natural"));
+    y += 46;
+    ui.toggle(R::new(b.x, y, b.w, 40), "мышь для левши", "кнопки наоборот", s.pointer_left, Act::SBool("pointer_left"));
+    y += 46;
+    opt_btn(ui, R::new(b.x, y, half, 26), "клик тачпада", crate::widgets::name_of(crate::config::TOUCHPAD_CLICK_METHODS, &s.touchpad_click_method), Act::SCycle("touchpad_click_method"));
+    opt_btn(ui, R::new(b.x + half + 20, y, half, 26), "прокрутка тачпада", crate::widgets::name_of(crate::config::TOUCHPAD_SCROLL_METHODS, &s.touchpad_scroll_method), Act::SCycle("touchpad_scroll_method"));
+    y += 32;
+    ui.slider(R::new(b.x, y, half, 40), "скорость мыши", (s.pointer_accel + 1.0) / 2.0, &format!("{:.1}", s.pointer_accel), 20, Act::SSlider("pointer_accel", -1.0, 1.0, 20));
+    ui.slider(R::new(b.x + half + 20, y, half, 40), "скорость тачпада", (s.touchpad_accel + 1.0) / 2.0, &format!("{:.1}", s.touchpad_accel), 20, Act::SSlider("touchpad_accel", -1.0, 1.0, 20));
+}
+
 pub(crate) fn tab_windows(ui: &mut Ui, st: &State, b: R) {
     if !crate::comp::niri() && !crate::comp::hyprland() {
         let y = title(ui, b.x, b.y, b.w, "окна");
@@ -537,13 +567,6 @@ pub(crate) fn tab_windows(ui: &mut Ui, st: &State, b: R) {
     let corners = if s.num("win_radius") == 0 { "углы прямые, как пиксели" } else { "игры и окна на весь экран — с прямыми углами" };
     ui.text_in(PX, R::new(col(1) + 4, y + 64, cw * 2 + 8, 26), corners, t.text_faint);
     y += 100;
-    // у niri флаг из подключённого конфига своим не выключить — потому переключатели здесь
-    y = title(ui, b.x, y, b.w, "мышь и тачпад");
-    ui.toggle(R::new(b.x, y, b.w, 40), "фокус за мышью", "окно под курсором получает клавиатуру; без него — по щелчку", s.focus_follows_mouse, Act::SBool("focus_follows_mouse"));
-    y += 46;
-    ui.toggle(R::new(b.x, y, half, 40), "касание — щелчок", "лёгкое касание тачпада", s.touchpad_tap, Act::SBool("touchpad_tap"));
-    ui.toggle(R::new(b.x + half + 20, y, half, 40), "естественная прокрутка", "тачпад листает, как телефон", s.touchpad_natural, Act::SBool("touchpad_natural"));
-    y += 50;
     y = title(ui, b.x, y, b.w, "плавающие окна");
     ui.toggle(R::new(b.x, y, half, 40), "фото и видео", "Telegram, yami-view, mpv…", s.float_media, Act::SBool("float_media"));
     ui.toggle(R::new(b.x + half + 20, y, half, 40), "картинка в картинке", "в правом нижнем углу", s.float_pip, Act::SBool("float_pip"));

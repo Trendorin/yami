@@ -166,6 +166,11 @@ impl App {
                     "focus_follows_mouse" => s.focus_follows_mouse = !s.focus_follows_mouse,
                     "touchpad_tap" => s.touchpad_tap = !s.touchpad_tap,
                     "touchpad_natural" => s.touchpad_natural = !s.touchpad_natural,
+                    "touchpad_dwt" => s.touchpad_dwt = !s.touchpad_dwt,
+                    "touchpad_drag" => s.touchpad_drag = !s.touchpad_drag,
+                    "touchpad_middle" => s.touchpad_middle = !s.touchpad_middle,
+                    "pointer_natural" => s.pointer_natural = !s.pointer_natural,
+                    "pointer_left" => s.pointer_left = !s.pointer_left,
                     "dock" => s.dock = !s.dock,
                     "dock_bounce" => s.dock_bounce = !s.dock_bounce,
                     "dock_running" => s.dock_running = !s.dock_running,
@@ -350,6 +355,14 @@ impl App {
                 }
                 "corners" => {
                     s.corners = cycle(&[("", ""), ("notch", ""), ("round", ""), ("square", "")], &s.corners).into();
+                    self.settings_changed();
+                }
+                "touchpad_click_method" => {
+                    s.touchpad_click_method = cycle(crate::config::TOUCHPAD_CLICK_METHODS, &s.touchpad_click_method).into();
+                    self.settings_changed();
+                }
+                "touchpad_scroll_method" => {
+                    s.touchpad_scroll_method = cycle(crate::config::TOUCHPAD_SCROLL_METHODS, &s.touchpad_scroll_method).into();
                     self.settings_changed();
                 }
                 "shadow" => {
