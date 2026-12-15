@@ -10,7 +10,7 @@ use crate::font::PX;
 use crate::gfx::{BoxStyle, R};
 use crate::ui::{Act, Cur, Tone, Ui};
 pub use crate::bartab::{BDrag, BarEd};
-use crate::settabs::{tab_about, tab_color, tab_dock, tab_look, tab_notif, tab_shots, tab_system, tab_widgets, tab_windows};
+use crate::settabs::{tab_about, tab_color, tab_dock, tab_input, tab_look, tab_notif, tab_shots, tab_system, tab_widgets, tab_windows};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 
 pub const SIZE: (i32, i32) = (800, 600);
@@ -55,6 +55,7 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
             tab("widgets", "виджеты", "grid", "виджеты график часы заметка widgets graph clock note widgets gráfico relógio nota", tab_widgets), // i18n-ok
             tab("dock", "док", "tile", "док закреплённые dock pinned dock fixados", tab_dock), // i18n-ok
             tab("windows", "окна", "float", "окна отступы плавающие стол заголовки углы скругление рамка gaps floating stacking windows titlebars corners rounded radius border janelas espaço flutuantes títulos cantos arredondados borda mosaico", tab_windows), // i18n-ok
+            tab("input", "мышь и тачпад", "cursor", "мышь тачпад курсор скорость прокрутка клик левша отключать печать dwt ускорение mouse touchpad cursor speed scroll click left-handed accel rato touchpad cursor velocidade rolagem clique canhoto aceleração", tab_input), // i18n-ok
             tab("screens", "экраны", "screen", "экраны монитор разрешение частота масштаб vrr hz герц поворот display monitor resolution refresh scale rotation telas tela monitor resolução frequência escala rotação", crate::displays::tab), // i18n-ok
         ],
     ),

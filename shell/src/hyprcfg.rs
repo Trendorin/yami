@@ -232,15 +232,19 @@ fn look(set: &Settings, d: Dialect) -> String {
     let anim = set.anim();
     let follow = u8::from(set.focus_follows_mouse && !set.stacking);
     let (tap, nat) = (set.touchpad_tap, set.touchpad_natural);
+    let dwt = set.touchpad_dwt;
+    let drag = set.touchpad_drag;
+    let middle = set.touchpad_middle;
+    let clickfinger = set.touchpad_click_method != "button-areas";
     let mut t = head(d, "its look of Hyprland: input, gaps, borders, animations, blur");
     match d {
         Dialect::Lua => t.push_str(&format!(
-            "hl.config({{\n    input = {{ repeat_delay = 250, repeat_rate = 45, numlock_by_default = true, accel_profile = \"flat\", follow_mouse = {follow},\n        touchpad = {{ tap_to_click = {tap}, natural_scroll = {nat} }} }},\n    general = {{ gaps_in = {gi}, gaps_out = {{ top = {top}, right = {right}, bottom = {bottom}, left = {left} }}, border_size = {border}, allow_tearing = {tear} }},\n    decoration = {{ rounding = {radius}, shadow = {{ enabled = false }}, blur = {{ enabled = {blur}, size = 4, passes = 3, noise = 0.03, vibrancy = 0.2 }} }},\n    animations = {{ enabled = {anim} }},\n    misc = {{ disable_hyprland_logo = true, disable_splash_rendering = true, force_default_wallpaper = 0 }},\n    xwayland = {{ force_zero_scaling = true }},\n}})\n",
+            "hl.config({{\n    input = {{ repeat_delay = 250, repeat_rate = 45, numlock_by_default = true, accel_profile = \"flat\", follow_mouse = {follow},\n        touchpad = {{ tap_to_click = {tap}, natural_scroll = {nat}, disable_while_typing = {dwt}, tap_and_drag = {drag}, middle_emulation = {middle}, clickfinger_behavior = {clickfinger} }} }},\n    general = {{ gaps_in = {gi}, gaps_out = {{ top = {top}, right = {right}, bottom = {bottom}, left = {left} }}, border_size = {border}, allow_tearing = {tear} }},\n    decoration = {{ rounding = {radius}, shadow = {{ enabled = false }}, blur = {{ enabled = {blur}, size = 4, passes = 3, noise = 0.03, vibrancy = 0.2 }} }},\n    animations = {{ enabled = {anim} }},\n    misc = {{ disable_hyprland_logo = true, disable_splash_rendering = true, force_default_wallpaper = 0 }},\n    xwayland = {{ force_zero_scaling = true }},\n}})\n",
             gi = (g / 2).max(0),
             tear = set.game_tearing,
         )),
         Dialect::Legacy => t.push_str(&format!(
-            "input {{\n    repeat_delay = 250\n    repeat_rate = 45\n    numlock_by_default = true\n    accel_profile = flat\n    follow_mouse = {follow}\n    touchpad {{\n        tap-to-click = {tap}\n        natural_scroll = {nat}\n    }}\n}}\ngeneral {{\n    gaps_in = {gi}\n    gaps_out = {top},{right},{bottom},{left}\n    border_size = {border}\n    allow_tearing = {tear}\n}}\ndecoration {{\n    rounding = {radius}\n    shadow {{\n        enabled = false\n    }}\n    blur {{\n        enabled = {blur}\n        size = 4\n        passes = 3\n        noise = 0.03\n        vibrancy = 0.2\n    }}\n}}\nanimations {{\n    enabled = {anim}\n}}\nmisc {{\n    disable_hyprland_logo = true\n    disable_splash_rendering = true\n    force_default_wallpaper = 0\n}}\nxwayland {{\n    force_zero_scaling = true\n}}\n",
+            "input {{\n    repeat_delay = 250\n    repeat_rate = 45\n    numlock_by_default = true\n    accel_profile = flat\n    follow_mouse = {follow}\n    touchpad {{\n        tap-to-click = {tap}\n        natural_scroll = {nat}\n        disable_while_typing = {dwt}\n        tap_and_drag = {drag}\n        middle_emulation = {middle}\n        clickfinger_behavior = {clickfinger}\n    }}\n}}\ngeneral {{\n    gaps_in = {gi}\n    gaps_out = {top},{right},{bottom},{left}\n    border_size = {border}\n    allow_tearing = {tear}\n}}\ndecoration {{\n    rounding = {radius}\n    shadow {{\n        enabled = false\n    }}\n    blur {{\n        enabled = {blur}\n        size = 4\n        passes = 3\n        noise = 0.03\n        vibrancy = 0.2\n    }}\n}}\nanimations {{\n    enabled = {anim}\n}}\nmisc {{\n    disable_hyprland_logo = true\n    disable_splash_rendering = true\n    force_default_wallpaper = 0\n}}\nxwayland {{\n    force_zero_scaling = true\n}}\n",
             gi = (g / 2).max(0),
             tear = set.game_tearing,
         )),

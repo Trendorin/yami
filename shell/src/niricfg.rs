@@ -196,11 +196,72 @@ pub fn write_yami(set: &Settings) {
     }
 }
 
-/// base.kdl из своей копии; флаги тачпада — по настройкам: свой config.kdl их не снимет
-/// (niri не принимает «tap false»)
+/// base.kdl из своей копии; ввод — по настройкам: свой config.kdl флаги не снимет
+/// (niri не принимает «tap false»). Флаги без значения — присутствием строки,
+/// dwt/middle-emulation и мышь — только когда включены, drag/скорость/методы — подстановкой.
 fn base(set: &Settings) -> String {
-    let off = |l: &str| (!set.touchpad_tap && l.trim() == "tap") || (!set.touchpad_natural && l.trim() == "natural-scroll");
-    BASE.lines().filter(|l| !off(l)).map(|l| format!("{l}\n")).collect()
+    let accel = |v: f32| {
+        let v = v.clamp(-1.0, 1.0);
+        if v == 0.0 { 0.0 } else { v }
+    };
+    let click = if set.touchpad_click_method == "button-areas" { "button-areas" } else { "clickfinger" };
+    let scroll = match set.touchpad_scroll_method.as_str() {
+        "edge" => "edge",
+        "on-button-down" => "on-button-down",
+        _ => "two-finger",
+    };
+    let mut out = String::new();
+    let mut block = "";
+    for l in BASE.lines() {
+        let tr = l.trim();
+        match tr {
+            "mouse {" => block = "mouse",
+            "touchpad {" => block = "touchpad",
+            "}" if !block.is_empty() => block = "",
+            _ => {}
+        }
+        let off = (!set.touchpad_tap && tr == "tap") || (!set.touchpad_natural && block == "touchpad" && tr == "natural-scroll");
+        if off {
+            continue;
+        }
+        if tr.starts_with("accel-speed") {
+            let v = if block == "touchpad" { set.touchpad_accel } else { set.pointer_accel };
+            out += &format!("        accel-speed {:.1}\n", accel(v));
+            continue;
+        }
+        if block == "touchpad" && tr.starts_with("drag ") {
+            // niri 26: drag — со значением, голого флага нет
+            out += &format!("        drag {}\n", set.touchpad_drag);
+            continue;
+        }
+        if block == "touchpad" && tr.starts_with("click-method") {
+            out += &format!("        click-method \"{click}\"\n");
+            continue;
+        }
+        if block == "touchpad" && tr.starts_with("scroll-method") {
+            out += &format!("        scroll-method \"{scroll}\"\n");
+            continue;
+        }
+        out += l;
+        out.push('\n');
+        // флаги, которых в шаблоне нет: появляются только включёнными
+        if tr == "mouse {" {
+            if set.pointer_natural {
+                out += "        natural-scroll\n";
+            }
+            if set.pointer_left {
+                out += "        left-handed\n";
+            }
+        } else if tr == "touchpad {" {
+            if set.touchpad_dwt {
+                out += "        dwt\n";
+            }
+            if set.touchpad_middle {
+                out += "        middle-emulation\n";
+            }
+        }
+    }
+    out
 }
 
 fn put(p: &Path, text: &str) {
@@ -402,6 +463,23 @@ mod tests {
         let b = super::base(&set);
         assert!(!b.lines().any(|l| matches!(l.trim(), "tap" | "natural-scroll")));
         assert_eq!(b.lines().count() + 2, super::BASE.lines().count());
+        set.touchpad_natural = true;
+        set.touchpad_drag = false;
+        set.touchpad_dwt = true;
+        set.touchpad_middle = true;
+        set.pointer_natural = true;
+        set.pointer_left = true;
+        set.pointer_accel = 0.5;
+        set.touchpad_accel = -0.5;
+        set.touchpad_click_method = "button-areas".into();
+        set.touchpad_scroll_method = "edge".into();
+        let b = super::base(&set);
+        let lines: Vec<&str> = b.lines().map(|l| l.trim()).collect();
+        assert!(lines.contains(&"drag false"));
+        assert!(lines.contains(&"dwt") && lines.contains(&"middle-emulation") && lines.contains(&"left-handed"));
+        assert_eq!(lines.iter().filter(|l| **l == "natural-scroll").count(), 2);
+        assert!(lines.contains(&"accel-speed 0.5") && lines.contains(&"accel-speed -0.5"));
+        assert!(lines.contains(&"click-method \"button-areas\"") && lines.contains(&"scroll-method \"edge\""));
     }
 
     #[test]

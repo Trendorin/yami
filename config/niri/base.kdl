@@ -13,11 +13,17 @@ input {
     }
     mouse {
         accel-profile "flat"
+        accel-speed 0.0
     }
     touchpad {
-        // both follow settings → windows → mouse and touchpad: niri has no «tap false» for your config
+        // tap, natural-scroll and drag follow settings → windows → mouse and touchpad:
+        // niri has no «tap false» for your config; dwt/middle-emulation appear only when on
         tap
         natural-scroll
+        drag true
+        click-method "clickfinger"
+        scroll-method "two-finger"
+        accel-speed 0.0
     }
     // focus follows the mouse in tiling only: the shell writes it into binds.kdl, and leaves
     // it out in desk mode (there a click focuses and raises, as on any desktop)
