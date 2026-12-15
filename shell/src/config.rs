@@ -68,6 +68,8 @@ pub struct Widget {
     pub seconds: bool,
     pub date: bool,
     pub text: String,
+    /// часы: выравнивание текста (left | center | right)
+    pub align: String,
 }
 
 impl Default for Widget {
@@ -88,6 +90,7 @@ impl Default for Widget {
             seconds: true,
             date: true,
             text: String::new(),
+            align: "left".into(),
         }
     }
 }

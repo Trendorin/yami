@@ -8,7 +8,7 @@ use crate::gfx::{BoxStyle, C, R};
 use crate::settings::{num_btn, opt_btn, title};
 use crate::theme::{parse_hex, PRESETS, WHITE};
 use crate::ui::{Act, Cur, Tone, Ui};
-use crate::widgets::{self, name_of, ANIMS, COLORS, KINDS, SIZES, SOURCES, STYLES};
+use crate::widgets::{self, name_of, ALIGNS, ANIMS, COLORS, KINDS, SIZES, SOURCES, STYLES};
 
 pub(crate) fn tab_color(ui: &mut Ui, st: &State, b: R) {
     let t = ui.t;
@@ -203,6 +203,9 @@ pub(crate) fn tab_widgets(ui: &mut Ui, st: &State, b: R) {
             row(ui, &mut y, "анимация", name_of(ANIMS, &w.anim), "anim");
         }
         "media" => row(ui, &mut y, "эквалайзер", name_of(STYLES, &w.style), "style"),
+        "clock" => {
+            row(ui, &mut y, "alignment", name_of(ALIGNS, &w.align), "align");
+        }
         "script" => {
             // имя файла — как есть, не переводится
             opt_btn(ui, R::new(px, y, pw, 26), "скрипт", if w.source.is_empty() { "—" } else { &w.source }, Act::SWidgetOpt(id, "source"));
