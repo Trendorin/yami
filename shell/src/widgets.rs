@@ -17,7 +17,7 @@ use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, La
 use smithay_client_toolkit::shell::WaylandSurface;
 
 pub const KINDS: &[(&str, &str)] = &[("clock", "часы"), ("graph", "график"), ("net", "сеть"), ("media", "музыка"), ("cal", "календарь"), ("weather", "погода"), ("bt", "bluetooth"), ("phone", "телефон"), ("script", "скрипт")];
-pub const SOURCES: &[(&str, &str)] = &[("cpu", "процессор"), ("ram", "память"), ("temp", "температура"), ("gpu", "видеокарта")];
+pub const SOURCES: &[(&str, &str)] = &[("cpu", "процессор"), ("ram", "память"), ("swap", "подкачка"), ("temp", "температура"), ("gpu", "видеокарта")];
 pub const STYLES: &[(&str, &str)] = &[("bars", "столбики"), ("line", "линия"), ("blocks", "клетки"), ("wave", "волна"), ("dots", "точки")];
 pub const ANIMS: &[(&str, &str)] = &[("scroll", "бегущий"), ("rise", "рост"), ("flicker", "мерцание"), ("none", "без анимации")];
 pub const SIZES: &[(&str, &str)] = &[("s", "маленький"), ("m", "средний"), ("l", "большой")];
@@ -468,7 +468,20 @@ fn draw_widget(ui: &mut Ui, st: &State, w: &Widget, sw: i32, sh: i32) {
             let (ser, full) = st.sys.series(&w.source);
             let data: Vec<f32> = ser.tail(160).iter().map(|v| v / full).collect();
             let (label, val) = match w.source.as_str() {
-                "ram" => ("память", crate::tf!("{:.0}%  {:.1}/{:.0} ГБ", "{:.0}%  {:.1}/{:.0} GB", "{:.0}%  {:.1}/{:.0} GB", st.sys.mem * 100.0, st.sys.mem_used, st.sys.mem_total)),
+                "ram" => {
+                    let mut val = crate::tf!("{:.0}%  {:.1}/{:.0} ГБ", "{:.0}%  {:.1}/{:.0} GB", "{:.0}%  {:.1}/{:.0} GB", st.sys.mem * 100.0, st.sys.mem_used, st.sys.mem_total);
+                    // на маленьком виджете длинная строка залезет на подпись — там только основное
+                    if w.size != "s" {
+                        if st.sys.zram_total > 0.0 {
+                            val += &crate::tf!(" · zram {:.0}%", " · zram {:.0}%", " · zram {:.0}%", st.sys.zram_used / st.sys.zram_total * 100.0);
+                        } else if st.sys.swap_total > 0.0 {
+                            val += &crate::tf!(" · swap {:.0}%", " · swap {:.0}%", " · swap {:.0}%", st.sys.swap * 100.0);
+                        }
+                    }
+                    ("память", val)
+                }
+                "swap" if st.sys.zram_total > 0.0 => ("zram", crate::tf!("{:.0}%  {:.1}/{:.0} ГБ", "{:.0}%  {:.1}/{:.0} GB", "{:.0}%  {:.1}/{:.0} GB", st.sys.zram_used / st.sys.zram_total * 100.0, st.sys.zram_used, st.sys.zram_total)),
+                "swap" => ("подкачка", crate::tf!("{:.0}%  {:.1}/{:.0} ГБ", "{:.0}%  {:.1}/{:.0} GB", "{:.0}%  {:.1}/{:.0} GB", st.sys.swap * 100.0, st.sys.swap_used, st.sys.swap_total)),
                 "temp" => ("температура", format!("{:.0}°C", st.sys.temp)),
                 "gpu" if st.sys.gpu_sleep => ("видеокарта", "сон".into()),
                 "gpu" => ("видеокарта", format!("{:.0}°C  {:.0}%", st.sys.gpu_temp, st.sys.gpu_load * 100.0)),
@@ -478,7 +491,7 @@ fn draw_widget(ui: &mut Ui, st: &State, w: &Widget, sw: i32, sh: i32) {
             let mut gy = pad;
             if w.label {
                 ui.cv.icon(match w.source.as_str() {
-                    "ram" => "ram",
+                    "ram" | "swap" => "ram",
                     "temp" | "gpu" => "temp",
                     _ => "cpu",
                 }, pad, pad + 1, 2, c);

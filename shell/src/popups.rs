@@ -83,7 +83,7 @@ pub fn size(kind: &str, st: &State) -> (i32, i32) {
         "bright" => crate::control::bright_size(st),
         "phone" => crate::phone::popup_size(st),
         "bt" => (380, 44 + 40 + if st.bt.msg.is_empty() { 0 } else { 24 } + if st.bt.powered { st.bt.devices.len().clamp(1, 8) as i32 * 34 } else { 30 } + 50),
-        "sys" => (440, 44 + 4 * 74 + 40 + 50),
+        "sys" => (440, 44 + (4 + if st.sys.swap_total > 0.0 || st.sys.zram_total > 0.0 { 1 } else { 0 }) * 74 + 40 + 50),
         "tray" => (300, 66 + tray_items(st).count().clamp(1, 12) as i32 * 32),
         // погода: шапка, сейчас, пять дней, строка о свежести; без города — подсказка
         "weather" => match crate::weather::ready(st) {
@@ -611,12 +611,17 @@ fn sys(ui: &mut Ui, st: &State, b: R) {
     let s = &st.sys;
     let up = std::fs::read_to_string("/proc/uptime").ok().and_then(|x| x.split_whitespace().next().and_then(|v| v.parse::<f64>().ok())).unwrap_or(0.0) as u64;
     let mut y = head(ui, b, "cpu", "система", &crate::tf!("работает {} ч {} мин", "up {} h {} min", "em execução há {} h {} min", up / 3600, up / 60 % 60));
-    let rows: [(&str, &str, String, &str); 4] = [
+    let mut rows: Vec<(&str, &str, String, &str)> = vec![
         ("cpu", "процессор", format!("{:.0}%", s.cpu * 100.0), "cpu"),
         ("ram", "память", crate::tf!("{:.1} / {:.0} ГБ", "{:.1} / {:.0} GB", "{:.1} / {:.0} GB", s.mem_used, s.mem_total), "ram"),
         ("temp", "температура", format!("{:.0}°C", s.temp), "temp"),
         ("temp", "видеокарта", if s.gpu_sleep { "сон".into() } else if s.gpu_temp > 0.0 { format!("{:.0}°C  {:.0}%", s.gpu_temp, s.gpu_load * 100.0) } else { "—".into() }, "gpu"),
     ];
+    if s.zram_total > 0.0 {
+        rows.push(("ram", "zram", crate::tf!("{:.1} / {:.0} ГБ", "{:.1} / {:.0} GB", "{:.1} / {:.0} GB", s.zram_used, s.zram_total), "swap"));
+    } else if s.swap_total > 0.0 {
+        rows.push(("ram", "подкачка", crate::tf!("{:.1} / {:.0} ГБ", "{:.1} / {:.0} GB", "{:.1} / {:.0} GB", s.swap_used, s.swap_total), "swap"));
+    }
     for (icon, label, val, src) in rows {
         ui.cv.icon(icon, b.x, y + 3, 2, t.red);
         ui.text_in(PX, R::new(b.x + 22, y, 200, 20), label, t.text_dim);
