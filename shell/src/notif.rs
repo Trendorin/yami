@@ -450,9 +450,18 @@ pub const OSD_POS: &[(&str, &str)] = &[
 ];
 
 impl App {
-    /// OSD громкости, яркости, раскладки, таймера снимка (osdPos)
+    /// OSD громкости, яркости, раскладки и шторки (osdPos): каждая — своим переключателем
     pub fn show_osd(&mut self, kind: &'static str) {
         if self.st.locked {
+            return;
+        }
+        let on = match kind {
+            "volume" => self.st.set.osd_volume,
+            "bright" => self.st.set.osd_bright,
+            "curtain" => self.st.set.osd_curtain,
+            _ => self.st.set.osd_layout,
+        };
+        if !on {
             return;
         }
         let fresh = self.st.osd.is_none();

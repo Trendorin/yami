@@ -272,6 +272,10 @@ pub struct Settings {
     pub lock_sleep: bool,
     /// OSD при смене яркости подсветки (ноутбук; bright.rs)
     pub osd_bright: bool,
+    /// OSD громкости, раскладки и шторки: каждая всплывашка своим флагом (notif.rs show_osd)
+    pub osd_volume: bool,
+    pub osd_layout: bool,
+    pub osd_curtain: bool,
     /// плитки панели управления (control.rs TILES), по порядку
     pub control_tiles: Vec<String>,
     /// кубики рабочих столов в баре, свои у каждого композитора: ключ niri, hyprland, sway, wlr (workspaces.rs)
@@ -634,6 +638,9 @@ impl Default for Settings {
             lock_after: 10,
             lock_sleep: true,
             osd_bright: true,
+            osd_volume: true,
+            osd_layout: true,
+            osd_curtain: true,
             control_tiles: ["wifi", "bt", "dnd", "night", "mic", "theme"].map(String::from).to_vec(),
             workspaces: Default::default(),
             phone_buttons: v(&["send", "clip", "ring", "browse"]),

@@ -453,8 +453,12 @@ pub(crate) fn tab_notif(ui: &mut Ui, st: &State, b: R) {
         num_btn(ui, R::new(rx, y, half, 26), "от края", s.num("osd_offset"), "osd_offset");
     }
     y += 36;
-    // яркость: подсветка ноутбука (bright.rs), у настольного монитора её нет
+    // всплывашки по краю экрана: каждая своим переключателем (яркость — только подсветка ноутбука)
+    ui.toggle(R::new(lx, y, half, 40), "громкость на экране", "при смене звука клавишами", s.osd_volume, Act::SBool("osd_volume"));
     ui.toggle(R::new(rx, y, half, 40), "яркость на экране", "при смене подсветки ноутбука", s.osd_bright, Act::SBool("osd_bright"));
+    y += 46;
+    ui.toggle(R::new(lx, y, half, 40), "раскладка на экране", "при переключении клавишами", s.osd_layout, Act::SBool("osd_layout"));
+    ui.toggle(R::new(rx, y, half, 40), "шторка на экране", "при переключении шторки", s.osd_curtain, Act::SBool("osd_curtain"));
     y += 50;
     y = title(ui, b.x, y, b.w, "сервер");
     ui.toggle(R::new(lx, y, b.w, 40), "сервер уведомлений yami", "выкл — mako, dunst и т.п. (после перезапуска шелла)", s.agent_notif, Act::SBool("agent_notif"));
