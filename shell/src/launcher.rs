@@ -72,6 +72,9 @@ pub struct LState {
     pub scroll: usize,
     pub clip: bool,
     pub clip_lines: Vec<String>,
+    pub clip_ids: HashMap<String, String>,
+    pub cgen: Arc<AtomicU64>,
+    clip_loading: bool,
     pub pins: Vec<Pin>,
     pub confirm_wipe: Option<Instant>,
     pub items: Vec<Item>,
@@ -172,6 +175,43 @@ fn score(hay: &str, q: &str) -> i32 {
 }
 
 impl LState {
+    fn clip_deleted(&mut self, line: &str, tx: Sender<Msg>) {
+        self.clip_lines.retain(|l| l != line);
+        self.clip_ids.remove(line);
+        load_clip(tx, self, false);
+    }
+
+    pub fn clip_ready(&mut self, generation: u64, lines: Option<Vec<String>>, ids: HashMap<String, String>) -> bool {
+        if self.cgen.load(Ordering::Relaxed) != generation {
+            return false;
+        }
+        let selected = self.clip.then(|| self.items.get(self.cur).cloned()).flatten();
+        if let Some(lines) = lines {
+            self.clip_lines = lines;
+            self.clip_loading = false;
+        }
+        self.clip_ids = ids;
+        if self.clip {
+            self.refresh(&[], &[]);
+            if let Some(index) = self.items.iter().position(|i| match (selected.as_ref().map(|i| &i.kind), &i.kind) {
+                (Some(Kind::Clip(a)), Kind::Clip(b)) | (Some(Kind::Pin(a)), Kind::Pin(b)) => a == b,
+                (Some(Kind::Clip(line)), Kind::Pin(id)) => self.clip_ids.get(line) == Some(id),
+                _ => false,
+            }) {
+                self.cur = index;
+            } else if let Some(item) = selected.filter(|i| {
+                matches!(&i.kind, Kind::Clip(line) if self.clip_lines.contains(line)) && i.name.to_lowercase().contains(&self.field.text.trim().to_lowercase())
+            }) {
+                // Непроверенные дубликаты могут вытеснить выбранную строку за лимит списка.
+                self.items.pop();
+                self.items.push(item);
+                self.cur = self.items.len() - 1;
+            }
+            self.keep_visible();
+        }
+        true
+    }
+
     pub fn open(&mut self, clip: bool, apps: &[DApp], wins: &[Win]) {
         self.field.clear();
         self.cur = 0;
@@ -262,10 +302,9 @@ impl LState {
                     out.push(Item { kind: Kind::Pin(p.id.clone()), name: p.name.clone(), sub: if p.image { "картинка".into() } else { String::new() }, icon: "pin".into() });
                 }
             }
-            let same = |n: &str| self.pins.iter().any(|p| p.name == n || (n.chars().count() > 40 && p.name.starts_with(&n.chars().take(40).collect::<String>())));
             for l in &self.clip_lines {
                 let name = l.split_once('\t').map(|x| x.1).unwrap_or(l).split_whitespace().collect::<Vec<_>>().join(" ");
-                if (!q.is_empty() && !name.to_lowercase().contains(&q)) || same(&name) {
+                if (!q.is_empty() && !name.to_lowercase().contains(&q)) || self.clip_ids.get(l).is_some_and(|id| out.iter().any(|p| matches!(&p.kind, Kind::Pin(p) if p == id))) {
                     continue;
                 }
                 let img = is_binary(&name);
@@ -415,12 +454,104 @@ pub fn find_files(tx: Sender<Msg>, gen: Arc<AtomicU64>, q: String) {
     });
 }
 
-pub fn load_clip(tx: Sender<Msg>) {
+pub fn load_clip(tx: Sender<Msg>, l: &mut LState, reload: bool) {
+    let reload = reload || l.clip_loading;
+    l.clip_loading = reload;
+    let generation = l.cgen.fetch_add(1, Ordering::Relaxed) + 1;
+    let gen = l.cgen.clone();
+    let pins = l.pins.clone();
+    let cached = (!reload).then(|| (l.clip_lines.clone(), l.clip_ids.clone()));
     std::thread::spawn(move || {
-        let o = std::process::Command::new("cliphist").arg("list").output();
-        let lines = o.map(|o| String::from_utf8_lossy(&o.stdout).lines().filter(|l| !l.is_empty()).map(String::from).collect()).unwrap_or_default();
-        let _ = tx.send(Msg::Clip(lines));
+        let (lines, mut ids) = if let Some(cached) = cached {
+            cached
+        } else {
+            let Ok(o) = std::process::Command::new("cliphist").arg("list").output() else { return };
+            if !o.status.success() || gen.load(Ordering::Relaxed) != generation {
+                return;
+            }
+            let lines: Vec<String> = String::from_utf8_lossy(&o.stdout).lines().filter(|l| !l.is_empty()).map(String::from).collect();
+            if tx.send(Msg::Clip(generation, Some(lines.clone()), HashMap::new())).is_err() {
+                return;
+            }
+            (lines, HashMap::new())
+        };
+        let verified = clip_ids(&lines, &pins, |line| {
+            if gen.load(Ordering::Relaxed) != generation || ids.contains_key(line) {
+                None
+            } else {
+                clip_hash(line)
+            }
+        });
+        ids.extend(verified);
+        let _ = tx.send(Msg::Clip(generation, None, ids));
     });
+}
+
+fn clip_ids(lines: &[String], pins: &[Pin], mut decode: impl FnMut(&str) -> Option<u64>) -> HashMap<String, String> {
+    lines.iter().filter_map(|line| {
+        let name = line.split_once('\t').map(|x| x.1).unwrap_or(line).trim();
+        // Превью cliphist и имя закреплённого обрезаются по-разному; совпадение — лишь повод проверить байты.
+        let prefix = name.strip_suffix('…').unwrap_or(name).split('�').next().unwrap_or("").trim_end();
+        if !pins.iter().any(|p| {
+            if name == "…" {
+                return true;
+            }
+            if p.image && p.mime == "image/webp" && is_binary(name) != is_binary(&p.name) {
+                return is_binary(name) || (!prefix.is_empty() && ("RIFF".starts_with(prefix) || prefix.starts_with("RIFF")));
+            }
+            if p.image && p.name == "…" {
+                // cliphist не распознаёт WebP: его текстовое превью начинается с RIFF.
+                return is_binary(name) || match p.mime.as_str() {
+                    "image/webp" => !prefix.is_empty() && ("RIFF".starts_with(prefix) || prefix.starts_with("RIFF")),
+                    "image/png" | "image/jpeg" | "image/gif" => false,
+                    _ => true,
+                };
+            }
+            if p.name == "…" {
+                return name.starts_with('…');
+            }
+            if name.is_empty() || p.name.is_empty() {
+                return name.is_empty() && p.name.is_empty();
+            }
+            if name.starts_with('�') != p.name.starts_with('�') {
+                return false;
+            }
+            let pin = p.name.strip_suffix('…').unwrap_or(&p.name).split('�').next().unwrap_or("").trim_end();
+            pin.starts_with(prefix) || prefix.starts_with(pin)
+        }) {
+            return None;
+        }
+        decode(line).map(|hash| (line.clone(), format!("{hash:016x}")))
+    }).collect()
+}
+
+fn content_hash(mut data: impl std::io::Read) -> Option<u64> {
+    let mut buf = [0; 8192];
+    let (mut hash, mut len) = (yami_px::FNV0, 0u64);
+    loop {
+        let n = match data.read(&mut buf) {
+            Ok(0) => return (len > 0).then_some(hash),
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        };
+        len += n as u64;
+        if len > crate::icons::MAX_FILE {
+            return None;
+        }
+        hash = yami_px::fnv(hash, &buf[..n]);
+    }
+}
+
+fn clip_hash(line: &str) -> Option<u64> {
+    use std::process::{Command, Stdio};
+    let id = line.split_once('\t')?.0.parse::<u64>().ok()?;
+    let mut child = Command::new("cliphist").args(["decode", &id.to_string()]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let hash = child.stdout.take().and_then(content_hash);
+    if hash.is_none() {
+        let _ = child.kill();
+    }
+    child.wait().ok().filter(|s| s.success()).and(hash)
 }
 
 fn mime_of(d: &[u8]) -> (&'static str, &'static str) {
@@ -594,12 +725,14 @@ impl App {
                     line.split_once('\t').map(|x| x.1.trim().to_string()).unwrap_or_default()
                 };
                 let ts = unsafe { libc::time(std::ptr::null_mut()) };
+                self.st.launcher.clip_ids.insert(line, id.clone());
                 pins.insert(0, Pin { id, file, mime: mime.into(), image: ext != "txt", name, ts });
                 save_pins(&pins);
             }
             _ => return,
         }
         self.st.launcher.load_pins();
+        load_clip(self.tx.clone(), &mut self.st.launcher, false);
         self.st.launcher.thumbs_start(self.tx.clone());
         self.lrefresh();
     }
@@ -610,7 +743,7 @@ impl App {
             Kind::Pin(_) => self.launcher_pin(i),
             Kind::Clip(line) => {
                 cliphist(&["delete"], &line);
-                self.st.launcher.clip_lines.retain(|l| *l != line);
+                self.st.launcher.clip_deleted(&line, self.tx.clone());
                 self.lrefresh();
             }
             _ => {}
@@ -620,9 +753,11 @@ impl App {
     pub fn launcher_wipe(&mut self) {
         match self.st.launcher.confirm_wipe {
             Some(t) if t.elapsed().as_secs() < 3 => {
+                self.st.launcher.cgen.fetch_add(1, Ordering::Relaxed);
                 self.st.launcher.confirm_wipe = None;
                 cliphist(&["wipe"], "");
                 self.st.launcher.clip_lines.clear();
+                self.st.launcher.clip_ids.clear();
                 self.lrefresh();
             }
             _ => {
@@ -649,7 +784,7 @@ impl App {
                 let c = !l.clip;
                 l.set_mode(c, &self.st.apps, &self.st.niri.wins);
                 if c {
-                    load_clip(self.tx.clone());
+                    load_clip(self.tx.clone(), l, true);
                 }
             }
             Keysym::Delete if l.clip && l.field.cur == l.field.text.chars().count() => {
@@ -822,4 +957,313 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     // строка подсказок внизу
     let hint = if l.clip { "Enter — скопировать · Ctrl+P — закрепить · Del — удалить · Tab — программы" } else { "Enter — запустить · = считать · > команда · / файлы · ? настройки · Tab — буфер" };
     ui.text_in(PX, R::new(fx, fr.h - 30, fr.w - 28, 20), hint, t.text_faint);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clipboard(pin_name: &str, pin_data: &[u8], lines: &[(&str, &[u8])]) -> LState {
+        let pin = Pin { id: format!("{:016x}", yami_px::fnv(yami_px::FNV0, pin_data)), file: String::new(), mime: "text/plain;charset=utf-8".into(), image: false, name: pin_name.into(), ts: 0 };
+        let clip_lines: Vec<String> = lines.iter().map(|(line, _)| line.to_string()).collect();
+        let pins = vec![pin];
+        let clip_ids = clip_ids(&clip_lines, &pins, |line| lines.iter().find(|(l, _)| *l == line).and_then(|(_, data)| content_hash(*data)));
+        LState { clip: true, pins, clip_lines, clip_ids, ..LState::default() }
+    }
+
+    #[test]
+    fn clipboard_keeps_distinct_content() {
+        let long = "a".repeat(80);
+        let unicode = "你好🌸".repeat(20);
+        let truncated = "x".repeat(100);
+        let pin_limit = "z".repeat(300);
+        for (pin_name, pin_data, preview, data) in [
+            ("https://example.com/projects/yami/issues/12345".into(), "https://example.com/projects/yami/issues/12345".into(), "https://example.com/projects/yami/issues/67890".into(), "https://example.com/projects/yami/issues/67890".into()),
+            (format!("{long}first"), format!("{long}first"), format!("{long}second"), format!("{long}second")),
+            (format!("{unicode}first"), format!("{unicode}first"), format!("{unicode}second"), format!("{unicode}second")),
+            (format!("{truncated}first"), format!("{truncated}first"), format!("{truncated}…"), format!("{truncated}second")),
+            (pin_limit.clone(), format!("{pin_limit}first"), format!("{pin_limit}…"), format!("{pin_limit}second")),
+            ("short".into(), "short".into(), "shorter".into(), "shorter".into()),
+            ("line one line two".into(), "line one\nline two".into(), "line one line two".into(), "line one\tline two".into()),
+            ("literal…".into(), "literal…".into(), "literal…".into(), "literal…different".into()),
+        ] {
+            let line = format!("2\t{preview}");
+            let mut l = clipboard(&pin_name, pin_data.as_bytes(), &[(&line, data.as_bytes())]);
+            l.refresh(&[], &[]);
+            assert_eq!(l.items.len(), 2, "distinct content hidden: {preview:?}");
+            assert!(matches!(&l.items[1].kind, Kind::Clip(s) if s == &line));
+        }
+    }
+
+    #[test]
+    fn clipboard_hides_verified_duplicates() {
+        let long = "x".repeat(140);
+        let unicode = "你好🌸".repeat(40);
+        for (pin_name, data, preview) in [
+            ("short".into(), "short".into(), "short".into()),
+            (long.clone(), long.clone(), format!("{}…", "x".repeat(100))),
+            (unicode.clone(), unicode.clone(), format!("{}…", unicode.chars().take(100).collect::<String>())),
+            ("line one line two".into(), "line one\n\tline two".into(), "line one line two".into()),
+            (format!("{}�{}", "a".repeat(45), "x".repeat(200)), format!("{}\u{fffd}{}", "a".repeat(45), "x".repeat(200)), format!("{}��{}…", "a".repeat(45), "x".repeat(53))),
+            ("webp raw preview…".into(), "webp raw preview with more content".into(), "webp raw preview with more…".into()),
+        ] {
+            let line = format!("1\t{preview}");
+            let mut l = clipboard(&pin_name, data.as_bytes(), &[(&line, data.as_bytes())]);
+            l.refresh(&[], &[]);
+            assert_eq!(l.items.len(), 1, "duplicate visible: {preview:?}");
+            assert!(matches!(&l.items[0].kind, Kind::Pin(_)));
+        }
+    }
+
+    #[test]
+    fn clipboard_search_and_unpin() {
+        let pin = "https://example.com/projects/yami/issues/12345";
+        let line = "2\thttps://example.com/projects/yami/issues/67890";
+        let mut l = clipboard(pin, pin.as_bytes(), &[(&format!("1\t{pin}"), pin.as_bytes()), (line, b"different")]);
+        l.field.set("  ISSUES/67890  ");
+        l.refresh(&[], &[]);
+        assert_eq!(l.items.len(), 1);
+        assert!(matches!(&l.items[0].kind, Kind::Clip(s) if s == line));
+        l.field.clear();
+        l.pins.clear();
+        l.refresh(&[], &[]);
+        assert_eq!(l.items.len(), 2);
+        assert!(l.items.iter().all(|i| matches!(i.kind, Kind::Clip(_))));
+    }
+
+    #[test]
+    fn clipboard_images_use_content_identity() {
+        let preview = "[[ binary data 23 KiB png 1920x1080 ]]";
+        let first = format!("1\t{preview}");
+        let second = format!("2\t{preview}");
+        let mut l = clipboard(preview, b"\x89PNGfirst", &[(&first, b"\x89PNGfirst"), (&second, b"\x89PNGsecond")]);
+        l.pins[0].image = true;
+        l.refresh(&[], &[]);
+        assert_eq!(l.items.len(), 2);
+        assert_eq!(l.items[1].sub, "картинка");
+        assert_eq!(thumb_key(&l, &l.items[1].kind).as_deref(), Some("2"));
+        assert_eq!(thumb_key(&l, &l.items[0].kind).as_deref(), Some(format!("p:{}", l.pins[0].id).as_str()));
+    }
+
+    #[test]
+    fn clipboard_decodes_only_candidates_and_keeps_failures_visible() {
+        let mut l = clipboard("pinned text", b"pinned text", &[("1\tunrelated", b"unrelated"), ("2\tpinned…", b"pinned text")]);
+        let mut decoded = vec![];
+        l.clip_ids = clip_ids(&l.clip_lines, &l.pins, |line| {
+            decoded.push(line.to_string());
+            None
+        });
+        assert_eq!(decoded, ["2\tpinned…"]);
+        l.refresh(&[], &[]);
+        assert_eq!(l.items.len(), 3);
+        l.pins.clear();
+        assert!(clip_ids(&l.clip_lines, &l.pins, |_| panic!("no pins to compare")).is_empty());
+    }
+
+    #[test]
+    fn clipboard_hashes_complete_content_with_bounded_memory() {
+        use std::io::{self, Read};
+        let data = vec![0xa5; 20_000];
+        assert_eq!(content_hash(data.as_slice()), Some(yami_px::fnv(yami_px::FNV0, &data)));
+        assert!(content_hash(io::repeat(0).take(crate::icons::MAX_FILE)).is_some());
+        assert!(content_hash(&b""[..]).is_none());
+        assert!(content_hash(io::repeat(0).take(crate::icons::MAX_FILE + 1)).is_none());
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("decode failed"))
+            }
+        }
+        assert!(content_hash(io::Cursor::new(b"partial").chain(Broken)).is_none());
+    }
+
+    #[test]
+    fn clipboard_search_can_match_truncated_preview() {
+        let mut l = clipboard("abcdefghij-more", b"abcdefghij-more", &[("1\tabcdefghij…", b"abcdefghij-more")]);
+        l.field.set("abcdefghij…");
+        l.refresh(&[], &[]);
+        assert_eq!(l.items.len(), 1);
+        assert!(matches!(l.items[0].kind, Kind::Clip(_)));
+    }
+
+    #[test]
+    fn clipboard_rejects_stale_worker_results() {
+        let mut l = clipboard("pinned", b"pinned", &[("1\tpinned", b"pinned")]);
+        let previous = l.clip_ids.clone();
+        let generation = l.cgen.fetch_add(1, Ordering::Relaxed) + 1;
+        l.cgen.fetch_add(1, Ordering::Relaxed);
+        l.clip_lines.clear();
+        l.clip_ids.clear();
+        l.clip_loading = true;
+        assert!(!l.clip_ready(generation, Some(vec!["1\tpinned".into()]), previous));
+        assert!(l.clip_lines.is_empty() && l.clip_ids.is_empty());
+        assert!(l.clip_loading);
+        let current = l.cgen.load(Ordering::Relaxed);
+        assert!(l.clip_ready(current, Some(vec!["2\tnew".into()]), HashMap::new()));
+        assert_eq!(l.clip_lines, ["2\tnew"]);
+        assert!(!l.clip_loading);
+        assert!(l.clip_ready(current, None, HashMap::from([("2\tnew".into(), "hash".into())])));
+        assert_eq!(l.clip_lines, ["2\tnew"]);
+        assert_eq!(l.clip_ids.get("2\tnew").map(String::as_str), Some("hash"));
+    }
+
+    #[test]
+    fn clipboard_pin_refresh_reuses_verified_content() {
+        let mut l = clipboard("pinned", b"pinned", &[("1\tpinned", b"pinned")]);
+        let (tx, rx) = calloop::channel::channel();
+        load_clip(tx, &mut l, false);
+        let start = Instant::now();
+        loop {
+            if let Ok(Msg::Clip(generation, lines, ids)) = rx.try_recv() {
+                assert!(lines.is_none());
+                assert_eq!(ids, l.clip_ids);
+                assert!(l.clip_ready(generation, lines, ids));
+                l.refresh(&[], &[]);
+                assert_eq!(l.items.len(), 1);
+                break;
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(2));
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn clipboard_async_selection_keeps_the_same_entry() {
+        let mut l = clipboard("A", b"A", &[("1\tA", b"A"), ("2\tB", b"B"), ("3\tC", b"C")]);
+        let ids = std::mem::take(&mut l.clip_ids);
+        l.refresh(&[], &[]);
+        l.cur = 2;
+        l.scroll = 2;
+        assert!(l.clip_ready(0, None, ids));
+        l.refresh(&[], &[]);
+        assert!(matches!(&l.items[l.cur].kind, Kind::Clip(line) if line == "2\tB"));
+        assert_eq!(l.scroll, 1);
+    }
+
+    #[test]
+    fn clipboard_candidate_counts_for_empty_pin_prefixes() {
+        for count in [100, 500, 1000] {
+            let lines: Vec<String> = (0..count).map(|i| format!("{i}\tordinary entry {i}")).collect();
+            for name in ["", "�suffix", "…"] {
+                let l = clipboard(name, b"pin", &[]);
+                let mut calls = 0;
+                clip_ids(&lines, &l.pins, |_| { calls += 1; None });
+                println!("entries={count} pin={name:?} decodes={calls}");
+                assert_eq!(calls, 0, "unrelated ordinary entries must not be decoded");
+            }
+        }
+    }
+
+    #[test]
+    fn clipboard_empty_and_lossy_previews_still_verify_duplicates() {
+        for (pin, preview, data) in [
+            ("", "", " \t\n"),
+            ("�tail", "��tail", "\u{fffd}tail"),
+            ("…", "…", "…"),
+            ("long content", "…", "long content"),
+            ("…�tail", "……", "…�tail"),
+        ] {
+            let mut l = clipboard(pin, data.as_bytes(), &[(&format!("1\t{preview}"), data.as_bytes())]);
+            l.refresh(&[], &[]);
+            assert_eq!(l.items.len(), 1, "duplicate retained for {preview:?}");
+        }
+    }
+
+    #[test]
+    fn clipboard_selected_duplicate_moves_to_pin() {
+        let mut l = clipboard("A", b"A", &[("1\tA", b"A"), ("2\tB", b"B")]);
+        let ids = std::mem::take(&mut l.clip_ids);
+        l.refresh(&[], &[]);
+        l.cur = 1;
+        assert!(l.clip_ready(0, None, ids));
+        assert_eq!(l.cur, 0);
+        assert!(matches!(l.items[l.cur].kind, Kind::Pin(_)));
+    }
+
+    #[test]
+    fn clipboard_results_respect_search_and_application_mode() {
+        let mut l = clipboard("A", b"A", &[("1\tA", b"A"), ("2\tB", b"B")]);
+        let ids = std::mem::take(&mut l.clip_ids);
+        l.field.set("B");
+        l.refresh(&[], &[]);
+        assert!(l.clip_ready(0, None, ids.clone()));
+        assert_eq!(l.items.len(), 1);
+        assert!(matches!(&l.items[l.cur].kind, Kind::Clip(line) if line == "2\tB"));
+        l.set_mode(false, &[], &[]);
+        l.cur = 3;
+        l.scroll = 2;
+        assert!(l.clip_ready(0, None, ids));
+        assert_eq!((l.cur, l.scroll), (3, 2));
+    }
+
+    #[test]
+    fn clipboard_uninformative_webp_pin_uses_format_prefix() {
+        let mut l = clipboard("…", b"RIFFimage", &[("1\tordinary text", b"ordinary"), ("2\tRIFFimage", b"RIFFimage"), ("3\t�unrelated", b"\xffunrelated")]);
+        l.pins[0].image = true;
+        l.pins[0].mime = "image/webp".into();
+        let mut decoded = vec![];
+        l.clip_ids = clip_ids(&l.clip_lines, &l.pins, |line| {
+            decoded.push(line.to_string());
+            Some(yami_px::fnv(yami_px::FNV0, b"RIFFimage"))
+        });
+        assert_eq!(decoded, ["2\tRIFFimage"]);
+        l.refresh(&[], &[]);
+        assert_eq!(l.items.len(), 3);
+    }
+
+    #[test]
+    fn clipboard_webp_preview_format_changes_still_verify() {
+        for (pin, preview) in [("RIFFold…", "[[ binary data 1 KiB webp 1x1 ]]"), ("[[ binary data 1 KiB webp 1x1 ]]", "RIFFnew…")] {
+            let mut l = clipboard(pin, b"RIFFimage", &[]);
+            l.pins[0].image = true;
+            l.pins[0].mime = "image/webp".into();
+            let lines = vec![format!("1\t{preview}")];
+            let mut calls = 0;
+            let ids = clip_ids(&lines, &l.pins, |_| { calls += 1; Some(1) });
+            assert_eq!(calls, 1);
+            assert_eq!(ids.len(), 1);
+        }
+    }
+
+    #[test]
+    fn clipboard_provisional_list_keeps_selection_at_display_limit() {
+        let mut l = clipboard("A", b"A", &[]);
+        l.clip_lines = vec!["1\tA".into(), "2\tA".into()];
+        l.clip_lines.extend((0..119).map(|i| format!("{}\tentry {i}", i + 10)));
+        l.clip_lines.extend(["1000\tB".into(), "1001\tC".into()]);
+        let ids: HashMap<String, String> = l.clip_lines[..2].iter().map(|line| (line.clone(), l.pins[0].id.clone())).collect();
+        l.clip_ids = ids.clone();
+        l.refresh(&[], &[]);
+        l.cur = 120;
+        l.scroll = 110;
+        assert!(matches!(&l.items[l.cur].kind, Kind::Clip(line) if line == "1000\tB"));
+        assert!(l.clip_ready(0, Some(l.clip_lines.clone()), HashMap::new()));
+        assert!(matches!(&l.items[l.cur].kind, Kind::Clip(line) if line == "1000\tB"));
+        assert!(l.items.len() <= 121);
+        assert!(l.clip_ready(0, None, ids));
+        assert!(matches!(&l.items[l.cur].kind, Kind::Clip(line) if line == "1000\tB"));
+        assert_eq!(l.scroll, 110);
+    }
+
+    #[test]
+    fn clipboard_deletion_resumes_verification() {
+        let mut l = clipboard("A", b"A", &[("1\tA", b"A"), ("2\tdelete", b"delete")]);
+        let stale = l.clip_lines.clone();
+        let (tx, rx) = calloop::channel::channel();
+        l.clip_deleted("2\tdelete", tx);
+        assert!(!l.clip_ready(0, Some(stale), HashMap::new()));
+        assert_eq!(l.clip_lines, ["1\tA"]);
+        let start = Instant::now();
+        loop {
+            if let Ok(Msg::Clip(generation, lines, ids)) = rx.try_recv() {
+                assert!(lines.is_none());
+                assert!(l.clip_ready(generation, lines, ids));
+                l.refresh(&[], &[]);
+                assert_eq!(l.items.len(), 1);
+                break;
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(2), "no replacement verification result");
+            std::thread::yield_now();
+        }
+    }
 }
