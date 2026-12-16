@@ -171,11 +171,11 @@ impl App {
             Msg::Pam(ok) => self.on_pam(ok),
             Msg::Prof(p) => self.on_prof(p),
             Msg::Clip(generation, lines, ids) => {
+                let rows_changed = lines.is_some();
                 if !self.st.launcher.clip_ready(generation, lines, ids) {
                     return;
                 }
-                self.st.launcher.refresh(&self.st.apps, &self.st.niri.wins);
-                if self.st.modal == Some(Modal::Launcher) {
+                if rows_changed && self.st.modal == Some(Modal::Launcher) {
                     self.st.launcher.thumbs_start(self.tx.clone());
                 }
                 self.dirty(&SKind::Modal);
@@ -196,7 +196,7 @@ impl App {
             }
             Msg::LFiles(q, found) => {
                 self.st.launcher.files = (q, found);
-                if self.st.modal == Some(Modal::Launcher) {
+                if self.st.modal == Some(Modal::Launcher) && !self.st.launcher.clip {
                     self.st.launcher.refresh(&self.st.apps, &self.st.niri.wins);
                     self.dirty(&SKind::Modal);
                 }
