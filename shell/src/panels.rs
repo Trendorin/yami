@@ -36,7 +36,7 @@ impl App {
             // переключение программы ↔ буфер без закрытия
             self.st.launcher.set_mode(clip, &self.st.apps, &self.st.niri.wins);
             if clip {
-                launcher::load_clip(self.tx.clone());
+                launcher::load_clip(self.tx.clone(), &self.st.launcher, true);
             }
             self.dirty(&SKind::Modal);
             return;
@@ -64,7 +64,7 @@ impl App {
                 self.st.apps = icons::load_apps();
                 self.st.launcher.open(clip, &self.st.apps, &self.st.niri.wins);
                 if clip {
-                    launcher::load_clip(self.tx.clone());
+                    launcher::load_clip(self.tx.clone(), &self.st.launcher, true);
                 }
             }
             Modal::Power => self.st.power_cur = 0,

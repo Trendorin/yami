@@ -170,8 +170,10 @@ impl App {
             Msg::PrepareSleep => self.prepare_sleep(),
             Msg::Pam(ok) => self.on_pam(ok),
             Msg::Prof(p) => self.on_prof(p),
-            Msg::Clip(lines) => {
-                self.st.launcher.clip_lines = lines;
+            Msg::Clip(generation, lines, ids) => {
+                if !self.st.launcher.clip_ready(generation, lines, ids) {
+                    return;
+                }
                 self.st.launcher.refresh(&self.st.apps, &self.st.niri.wins);
                 if self.st.modal == Some(Modal::Launcher) {
                     self.st.launcher.thumbs_start(self.tx.clone());
