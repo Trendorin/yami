@@ -8,7 +8,7 @@ use crate::gfx::BoxStyle;
 use std::time::Instant;
 use crate::app::*;
 use crate::gfx::{Canvas, R};
-use crate::ui::{Act, Cur, Ui};
+use crate::ui::{Act, Cur, Tone, Ui};
 
 use smithay_client_toolkit::{
     seat::keyboard::{KeyEvent, Keysym},
@@ -53,6 +53,21 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32, main: bool) {
     let sc = if st.lock_fails > 0 && st.lock_status.is_empty() { t.ember } else { t.text_faint };
     ui.text_center(PX, R::new(fx, fy + 48, fw, 20), &status, sc);
     ui.zone(R::new(0, 0, w, h), Act::Block, Cur::Default);
+    // переключение раскладки, как на экране входа: чтобы пароль вводился нужной
+    let layouts = crate::keys::layouts(&st.set);
+    if layouts.split(',').filter(|s| !s.is_empty()).count() > 1 {
+        let label = {
+            let s = st.niri.kb_short();
+            if s.is_empty() {
+                layouts.split(',').next().unwrap_or("kb").trim().to_uppercase()
+            } else {
+                s
+            }
+        };
+        let bw = ui.w(PX, &label) + 44;
+        let by = h - 24 - 32;
+        ui.button(R::new(24, by, bw, 32), &label, "keys", Tone::Plain, false, true, Act::Kb);
+    }
     ui.zone(fr, Act::LockField, Cur::Text);
 }
 

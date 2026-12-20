@@ -18,7 +18,12 @@ impl App {
                 let mut casts = false;
                 for e in evs {
                     match e {
-                        niri::Ev::KbSwitched => self.show_osd("layout"),
+                        niri::Ev::KbSwitched => {
+                            self.show_osd("layout");
+                            for l in self.lock_surfs.iter_mut() {
+                                l.dirty = true;
+                            }
+                        }
                         niri::Ev::NewWindow(id) => self.on_new_window(id),
                         niri::Ev::Casts => casts = true,
                         niri::Ev::Changed => {}
