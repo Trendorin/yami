@@ -124,35 +124,61 @@ pub fn charge_limit_path() -> Option<std::path::PathBuf> {
     None
 }
 
+/// stanza udev, которая восстановит порог после перезагрузки. Пишется в то же устройство,
+/// где нашли атрибут: имя из /sys/class/power_supply/<имя>/<атрибут>.
+fn charge_limit_rule(p: &std::path::Path, v: u8) -> Option<String> {
+    let attr = p.file_name()?.to_str()?;
+    let dev = p.parent()?.file_name()?.to_str()?;
+    let simple = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if !simple(attr) || !simple(dev) {
+        return None;
+    }
+    Some(format!(
+        "# installed by yami-shell: keep battery charge limit after reboot\n\
+         ACTION==\"add\", SUBSYSTEM==\"power_supply\", KERNEL==\"{dev}\", ATTR{{{attr}}}=\"{v}\"\n"
+    ))
+}
+
+/// поставить предел заряда и закрепить его правилом udev, иначе после перезагрузки
+/// sysfs вернёт значение прошивки (обычно 100). Один pkexec на обе записи, чтобы не просить
+/// пароль дважды. Только из рабочей нити: ожидание пароля заморозило бы шелл, который рисует окно polkit.
 fn write_charge_limit(v: u8) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+
     let p = charge_limit_path().ok_or_else(|| "charge limit not supported".to_string())?;
     let v = v.clamp(50, 100);
-    match fs::write(&p, format!("{v}\n")) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            // порог в sysfs обычно только для root: просим через polkit. Только из рабочей нити:
-            // ожидание пароля здесь заморозило бы сам шелл, а он же рисует окно polkit
-            use std::io::Write;
-            use std::process::{Command, Stdio};
-            let mut child = Command::new("pkexec")
-                .arg("tee")
-                .arg(&p)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|e| e.to_string())?;
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = writeln!(stdin, "{v}");
-            }
-            let st = child.wait().map_err(|e| e.to_string())?;
-            if st.success() {
-                Ok(())
-            } else {
-                Err(format!("pkexec: {}", st.code().map(|c| c.to_string()).unwrap_or_else(|| "signal".into())))
-            }
-        }
-        Err(e) => Err(e.to_string()),
+    let rule = charge_limit_rule(&p, v).ok_or_else(|| "unexpected charge limit sysfs path".to_string())?;
+    let rule_path = "/etc/udev/rules.d/90-yami-charge-limit.rules";
+
+    let direct = fs::write(&p, format!("{v}\n"));
+    if direct.is_ok() && std::fs::metadata(rule_path).is_ok() {
+        // и порог, и правило уже на месте (например, пользователь поменял тот же предел)
+        let _ = fs::write(rule_path, &rule);
+        return Ok(());
+    }
+
+    let write_rule = format!("umask 022; printf '%s' '{rule}' > '{rule_path}'; udevadm control --reload >/dev/null 2>&1 || true");
+    let script = if direct.is_ok() {
+        write_rule
+    } else if direct.as_ref().err().is_some_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) {
+        // порог в sysfs и правило в /etc обычно только для root
+        format!("printf '{v}\\n' > '{}'; {write_rule}", p.display())
+    } else {
+        return Err(direct.err().map(|e| e.to_string()).unwrap_or_default());
+    };
+    let st = Command::new("pkexec")
+        .arg("/bin/sh")
+        .arg("-c")
+        .arg(script)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| e.to_string())?;
+    if st.success() {
+        Ok(())
+    } else {
+        Err(format!("pkexec: {}", st.code().map(|c| c.to_string()).unwrap_or_else(|| "signal".into())))
     }
 }
 
