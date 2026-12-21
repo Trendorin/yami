@@ -41,6 +41,22 @@ pub struct Stream {
 }
 
 #[derive(Clone, Default, Debug, PartialEq)]
+pub struct CardProfile {
+    pub name: String,
+    pub desc: String,
+    pub available: bool,
+}
+
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Card {
+    pub idx: u32,
+    pub name: String,
+    pub desc: String,
+    pub active: String,
+    pub profiles: Vec<CardProfile>,
+}
+
+#[derive(Clone, Default, Debug, PartialEq)]
 pub struct AudioState {
     pub ready: bool,
     pub volume: f64,
@@ -52,6 +68,7 @@ pub struct AudioState {
     pub mic: f64,
     pub mic_muted: bool,
     pub streams: Vec<Stream>,
+    pub cards: Vec<Card>,
 }
 
 /// pactl, чей вывод разбирается: свои слова pactl (события subscribe, «not available» у разъёмов) и числа
@@ -117,6 +134,41 @@ pub fn label(set: &crate::config::Settings, d: &Dev) -> String {
     set.audio_names.get(&d.name).filter(|s| !s.is_empty()).cloned().unwrap_or_else(|| d.desc.clone())
 }
 
+fn cards() -> Vec<Card> {
+    pactl_json(&["list", "cards"]).as_array().map(|a| a.iter().map(card).collect()).unwrap_or_default()
+}
+
+fn card(v: &Value) -> Card {
+    let props = &v["properties"];
+    let desc = props["device.description"]
+        .as_str()
+        .or(props["device.nick"].as_str())
+        .or(v["name"].as_str())
+        .unwrap_or("")
+        .into();
+    let active = v["active_profile"].as_str().unwrap_or("").to_string();
+    let mut profiles: Vec<(i64, CardProfile)> = v["profiles"]
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .map(|(name, p)| {
+                    let available = p["available"].as_bool().unwrap_or(true);
+                    let prio = p["priority"].as_i64().unwrap_or(0);
+                    (prio, CardProfile { name: name.clone(), desc: p["description"].as_str().unwrap_or(name).into(), available })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    // приоритет повыше — выше в списке; при равенстве — по имени для стабильности
+    profiles.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
+    let profiles = profiles
+        .into_iter()
+        .map(|(_, p)| p)
+        .filter(|p| p.available || p.name == active)
+        .collect();
+    Card { idx: v["index"].as_u64().unwrap_or(0) as u32, name: v["name"].as_str().unwrap_or("").into(), desc, active, profiles }
+}
+
 fn defaults() -> (String, String) {
     let info = pactl_json(&["info"]);
     (info["default_sink_name"].as_str().unwrap_or("").to_string(), info["default_source_name"].as_str().unwrap_or("").to_string())
@@ -178,6 +230,7 @@ fn facility(l: &str) -> u8 {
 fn refresh(mut a: AudioState, what: u8) -> AudioState {
     if what & SERVER != 0 {
         (a.sink, a.source) = defaults();
+        a.cards = cards();
     }
     if what & (SINK | SERVER) != 0 {
         a.sinks = sinks();
@@ -263,6 +316,9 @@ pub fn move_stream(idx: u32, sink: &str) {
 }
 pub fn set_port(sink: &str, port: &str) {
     run_pactl(vec!["set-sink-port".into(), sink.into(), port.into()]);
+}
+pub fn set_card_profile(card: &str, profile: &str) {
+    run_pactl(vec!["set-card-profile".into(), card.into(), profile.into()]);
 }
 pub fn set_sink(name: &str) {
     run_pactl(vec!["set-default-sink".into(), name.into()]);

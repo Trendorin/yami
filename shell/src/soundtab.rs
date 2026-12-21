@@ -54,6 +54,29 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         y += 4;
     }
 
+    // профиль звуковой карты (A2DP/HSP, HiFi/Off…)
+    let prof_cards: Vec<_> = a.cards.iter().filter(|c| c.profiles.len() > 1).collect();
+    if !prof_cards.is_empty() {
+        let multi = prof_cards.len() > 1;
+        y = title(ui, b.x, y, b.w, "профиль");
+        for c in prof_cards {
+            if multi {
+                ui.text_in(PX, R::new(b.x, y, b.w, 20), &c.desc, t.text_dim);
+                y += 24;
+            }
+            for p in &c.profiles {
+                let on = p.name == c.active;
+                let r = R::new(b.x, y, b.w, 30);
+                ui.cv.fill(r, if on { t.surface_hi } else { t.surface });
+                ui.button(r, "", "", Tone::Ghost, on, true, Act::CardProfile(c.name.clone(), p.name.clone()));
+                ui.cv.fill(R::new(r.x + 10, r.cy() - 3, 6, 6), if on { t.on_accent } else { t.border });
+                ui.text_in(PX, R::new(r.x + 24, r.y, r.w - 34, r.h), &p.desc, if on { t.on_accent } else { t.text });
+                y += 34;
+            }
+            y += 4;
+        }
+    }
+
     // микрофон и входы
     y = title(ui, b.x, y, b.w, "микрофон");
     ui.button(R::new(b.x, y + 18, 28, 22), "", if a.mic_muted { "mute" } else { "mic" }, Tone::Ghost, a.mic_muted, true, Act::MicMute);

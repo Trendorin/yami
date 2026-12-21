@@ -57,7 +57,14 @@ pub fn size(kind: &str, st: &State) -> (i32, i32) {
             let list = |n: usize| if n > 1 { n.min(5) as i32 * 26 + 30 } else { 0 };
             let media = if sound_media(st) { 170 } else { 0 };
             let ports = sink_ports(st).map_or(0, |s| list(s.ports.len()));
-            (420, 44 + 56 + list(st.audio.sinks.len()) + ports + 60 + list(st.audio.sources.len()) + if apps > 0 { 30 + apps * 46 } else { 0 } + media + 50)
+            let profs: i32 = st
+                .audio
+                .cards
+                .iter()
+                .filter(|c| c.profiles.len() > 1)
+                .map(|c| 30 + c.profiles.len() as i32 * 26)
+                .sum();
+            (420, 44 + 56 + list(st.audio.sinks.len()) + ports + profs + 60 + list(st.audio.sources.len()) + if apps > 0 { 30 + apps * 46 } else { 0 } + media + 50)
         }
         "media" => {
             let time = if st.media.length > 0.0 { 24 } else { 0 };
@@ -261,6 +268,8 @@ fn sound(ui: &mut Ui, st: &State, b: R) {
         let rows: Vec<(&str, String)> = s.ports.iter().map(|p| (p.name.as_str(), p.desc.clone())).collect();
         y = pick(ui, b, y, "разъём", &rows, &s.port, |p| Act::SinkPort(s.name.clone(), p));
     }
+    // профиль карты (A2DP/HSP, HiFi/Off…)
+    y = profiles(ui, b, y, &a.cards);
     // микрофон
     ui.button(R::new(b.x, y + 18, 26, 22), "", if a.mic_muted { "mute" } else { "mic" }, Tone::Ghost, a.mic_muted, true, Act::MicMute);
     let mv = if a.mic_muted { "выкл".to_string() } else { format!("{:.0}%", a.mic * 100.0) };
@@ -295,6 +304,31 @@ fn sound(ui: &mut Ui, st: &State, b: R) {
 fn devices(ui: &mut Ui, st: &State, b: R, y: i32, title: &str, list: &[crate::audio::Dev], cur: &str, act: fn(String) -> Act) -> i32 {
     let rows: Vec<(&str, String)> = list.iter().map(|d| (d.name.as_str(), crate::audio::label(&st.set, d))).collect();
     pick(ui, b, y, title, &rows, cur, act)
+}
+
+/// профиль звуковой карты (A2DP/HSP, HiFi/Off…)
+fn profiles(ui: &mut Ui, b: R, mut y: i32, cards: &[crate::audio::Card]) -> i32 {
+    let show: Vec<_> = cards.iter().filter(|c| c.profiles.len() > 1).collect();
+    if show.is_empty() {
+        return y;
+    }
+    let t = ui.t;
+    let multi = show.len() > 1;
+    for c in show {
+        let title = if multi { format!("профиль · {}", c.desc) } else { "профиль".to_string() };
+        ui.text_in(PX, R::new(b.x, y, b.w, 20), &title, t.text_dim);
+        y += 24;
+        for p in &c.profiles {
+            let on = p.name == c.active;
+            let r = R::new(b.x, y, b.w, 24);
+            ui.button(r, "", "", Tone::Ghost, on, true, Act::CardProfile(c.name.clone(), p.name.clone()));
+            ui.cv.fill(R::new(r.x + 8, r.cy() - 3, 6, 6), if on { t.ember } else { t.border });
+            ui.text_in(PX, R::new(r.x + 22, r.y, r.w - 26, r.h), &p.desc, if on { t.text_hi } else { t.text });
+            y += 26;
+        }
+        y += 6;
+    }
+    y
 }
 
 /// выход по умолчанию, когда у него есть из чего выбрать разъём
