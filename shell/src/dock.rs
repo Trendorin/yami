@@ -288,24 +288,116 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
             tip = Some((r, crate::i18n::tr("корзина").to_string()));
         }
     }
-    // подсказка — над значком (или сбоку у вертикального дока)
-    if let Some((r, s)) = tip {
-        let tw = ui.w(PX, &s).min(260) + 18;
-        let tr = match st.set.dock_side.as_str() {
-            "top" => R::new((r.x + r.w / 2 - tw / 2).clamp(0, w - tw), p.bottom() + 6, tw, 22),
-            "left" => R::new(p.right() + 6, r.y + (r.h - 22) / 2, tw, 22),
-            "right" => R::new(p.x - tw - 6, r.y + (r.h - 22) / 2, tw, 22),
-            _ => R::new((r.x + r.w / 2 - tw / 2).clamp(0, w - tw), p.y - 28, tw, 22),
-        };
-        ui.cv.pxbox(tr, &BoxStyle::new(t.panel.alpha(0.97), t.red));
-        ui.text_in(PX, R::new(tr.x + 9, tr.y, tr.w - 14, tr.h), &s, t.text);
+    // the tooltip has its own surface (sync_dock_tip); if the dock is small, the tooltip would be cut off
+    let want = tip.map(|(r, s)| {
+        let (ox, oy) = (ui.cv.ox, ui.cv.oy);
+        (R::new(r.x + ox, r.y + oy, r.w, r.h), R::new(p.x + ox, p.y + oy, p.w, p.h), s)
+    });
+    if *st.dock_tip.borrow() != want {
+        *st.dock_tip.borrow_mut() = want;
     }
     if st.dock_bounce.iter().any(|b| b.1.elapsed().as_millis() < 600) {
         ui.anim = true;
     }
 }
 
+/// tooltip height and maximum text width
+const TIP_H: i32 = 22;
+const TIP_MAX: i32 = 420;
+
+/// tooltip on screen: monitor, position on the monitor, width, text
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tip {
+    pub out: String,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub text: String,
+}
+
+/// tooltip surface: frame and text fill the full surface
+pub fn draw_tip(ui: &mut Ui, st: &State, w: i32, h: i32) {
+    let Some(tip) = &st.dock_tip_on else { return };
+    let t = ui.t;
+    ui.cv.pxbox(R::new(0, 0, w, h), &BoxStyle::new(t.panel.alpha(0.97), t.red));
+    ui.text_in(PX, R::new(9, 0, w - 14, h), &tip.text, t.text);
+}
+
+/// text that is not wider than max: characters at the end that do not fit become "…"
+fn fit(fonts: &mut crate::font::Fonts, s: &str, max: i32) -> String {
+    if fonts.width(PX, s) <= max {
+        return s.to_string();
+    }
+    let mut t: String = s.to_string();
+    while !t.is_empty() && fonts.width(PX, &format!("{t}…")) > max {
+        t.pop();
+    }
+    format!("{t}…")
+}
+
 impl App {
+    /// the dock tooltip is a separate surface above all other surfaces. Input goes through it
+    /// (empty input region). If it took the pointer, the pointer would leave the dock and the tooltip would flicker
+    pub fn sync_dock_tip(&mut self) {
+        let dock = self.find(&SKind::Dock).into_iter().next();
+        if dock.is_none() {
+            // no dock:
+            self.st.dock_tip.borrow_mut().take();
+        }
+        let want = dock.zip(self.st.dock_tip.borrow().clone());
+        let Some((sid, (icon, p, text))) = want else {
+            if self.st.dock_tip_on.take().is_some() {
+                for id in self.find(&SKind::DockTip) {
+                    self.destroy(id);
+                }
+            }
+            return;
+        };
+        let (out, ox, oy, _) = self.dock_origin(sid);
+        let text = fit(&mut self.res.fonts, crate::i18n::tr(&text), TIP_MAX);
+        let tw = self.res.fonts.width(PX, &text) + 18;
+        let (ix, iy) = (ox + icon.x, oy + icon.y);
+        let (x, y) = match self.st.set.dock_side.as_str() {
+            "top" => (ix + icon.w / 2 - tw / 2, oy + p.bottom() + 6),
+            "left" => (ox + p.right() + 6, iy + (icon.h - TIP_H) / 2),
+            "right" => (ox + p.x - tw - 6, iy + (icon.h - TIP_H) / 2),
+            _ => (ix + icon.w / 2 - tw / 2, oy + p.y - TIP_H - 6),
+        };
+        // keep it on the monitor; max(4) prevents a clamp panic on a narrow screen
+        let (ow, oh) = self.output_size(&out);
+        let x = x.clamp(4, (ow - tw - 4).max(4));
+        let y = y.clamp(4, (oh - TIP_H - 4).max(4));
+        let tip = Tip { out: out.clone(), x, y, w: tw, text };
+        if self.st.dock_tip_on.as_ref() == Some(&tip) {
+            return;
+        }
+        let cur = self.find_on(&SKind::DockTip, &out);
+        // remove a tooltip that is on a different monitor
+        for id in self.find(&SKind::DockTip) {
+            if Some(id) != cur {
+                self.destroy(id);
+            }
+        }
+        match cur.and_then(|id| self.surfs.get_mut(&id)) {
+            Some(s) => {
+                // same surface: new size and position (no flicker when the pointer moves between icons)
+                s.layer.set_size(tw as u32, TIP_H as u32);
+                s.layer.set_margin(y, 0, 0, x);
+                s.layer.commit();
+                s.margin = (x, y);
+                s.applied = (x, y);
+                s.dirty = true;
+            }
+            None => {
+                let id = self.mk(SKind::DockTip, &out, Layer::Overlay, "yami-dock-tip", Anchor::TOP | Anchor::LEFT, (tw, TIP_H), (y, 0, 0, x), -1, KeyboardInteractivity::None);
+                if let Some(s) = self.surfs.get_mut(&id) {
+                    s.input = Some(vec![]);
+                }
+            }
+        }
+        self.st.dock_tip_on = Some(tip);
+    }
+
     /// показывать ли док сейчас (без учёта наведения)
     fn dock_shown(&self, out: &str) -> bool {
         match self.st.set.dock_hide.as_str() {
