@@ -35,6 +35,12 @@ impl App {
         for id in ids {
             self.draw(id);
         }
+                // the dock was just drawn and knows which icon is under the pointer: show the tooltip in its own surface
+        self.sync_dock_tip();
+        let tips: Vec<u32> = self.surfs.iter().filter(|(_, s)| s.kind == SKind::DockTip && s.dirty && s.configured && !s.frame_pending).map(|(i, _)| *i).collect();
+        for id in tips {
+            self.draw(id);
+        }
         for i in 0..self.lock_surfs.len() {
             if self.lock_surfs[i].dirty {
                 self.draw_lock(i);
@@ -179,6 +185,7 @@ impl App {
                 SKind::EditGrid => crate::widgets::draw_grid(&mut ui, st, w, h),
                 SKind::Dock => crate::dock::draw(&mut ui, st, w, h),
                 SKind::DockEdge => {}
+                SKind::DockTip => crate::dock::draw_tip(&mut ui, st, w, h),
                 SKind::Curtain => crate::curtain::draw(&mut ui, st, &s.output, w, h),
                 SKind::CurtainBadge => crate::curtain::draw_badge(&mut ui, w, h),
             }

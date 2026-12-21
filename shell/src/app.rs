@@ -82,6 +82,8 @@ pub enum SKind {
     CurtainBadge,
     Dock,
     DockEdge,
+    // dock tooltip, seperate surface so the dock surface does not cut it off
+    DockTip,
 }
 
 pub struct Surf {
@@ -378,6 +380,8 @@ pub struct State {
     pub dock_bounce: Vec<(String, Instant)>,
     /// наведение в доке для анимации: (сейчас, до этого, когда сменилось)
     pub dock_hov: std::cell::Cell<(Option<usize>, Option<usize>, Instant)>,
+    pub dock_tip: std::cell::RefCell<Option<(R, R, String)>>,
+    pub dock_tip_on: Option<crate::dock::Tip>,
     pub trash_full: bool,
     pub upd: crate::update::Upd,
     /// выбор обоев: папка, клетки, миниатюры видимых строк
@@ -597,6 +601,8 @@ impl State {
             dock_leave: None,
             dock_bounce: vec![],
             dock_hov: std::cell::Cell::new((None, None, Instant::now())),
+            dock_tip: std::cell::RefCell::new(None),
+            dock_tip_on: None,
             trash_full: false,
             upd: crate::update::Upd::load(),
             walls: Default::default(),
