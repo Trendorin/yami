@@ -130,6 +130,8 @@ pub enum Act {
     Sink(String),
     /// разъём выхода (выход, разъём): колонки или наушники одной карты
     SinkPort(String, String),
+    /// профиль звуковой карты (карта, профиль)
+    CardProfile(String, String),
     /// микрофон по умолчанию (всплывашка звука, #10)
     Source(String),
     MicSlider,

@@ -1031,6 +1031,7 @@ const UK: &[(&str, &str)] = &[
     ("plus", "плюс"),
     ("polkit password window", "вікно пароля polkit"),
     ("port", "роз'єм"),
+    ("profile", "профіль"),
     ("portals", "портали"),
     ("position", "положення"),
     ("power", "живлення"),

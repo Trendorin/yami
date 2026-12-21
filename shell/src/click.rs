@@ -182,6 +182,7 @@ impl App {
             }
             Act::Sink(name) => audio::set_sink(&name),
             Act::SinkPort(sink, port) => audio::set_port(&sink, &port),
+            Act::CardProfile(card, profile) => audio::set_card_profile(&card, &profile),
             Act::Source(name) => audio::set_source(&name),
             Act::MediaPlay => self.media_ctl("play-pause"),
             Act::MediaNext => self.media_ctl("next"),

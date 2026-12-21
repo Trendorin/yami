@@ -1031,6 +1031,7 @@ const FR: &[(&str, &str)] = &[
     ("plus", "plus"),
     ("polkit password window", "fenêtre de mot de passe polkit"),
     ("port", "port"),
+    ("profile", "profil"),
     ("portals", "portails"),
     ("position", "position"),
     ("power", "alimentation"),

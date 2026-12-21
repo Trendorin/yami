@@ -398,6 +398,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("громкость", "volume"),
     ("выход", "output"),
     ("разъём", "port"),
+    ("профиль", "profile"),
     ("вход", "input"),
     ("микрофон", "microphone"),
     ("микшер", "mixer"),
