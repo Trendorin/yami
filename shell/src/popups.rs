@@ -57,13 +57,16 @@ pub fn size(kind: &str, st: &State) -> (i32, i32) {
             let list = |n: usize| if n > 1 { n.min(5) as i32 * 26 + 30 } else { 0 };
             let media = if sound_media(st) { 170 } else { 0 };
             let ports = sink_ports(st).map_or(0, |s| list(s.ports.len()));
-            let profs: i32 = st
-                .audio
-                .cards
-                .iter()
-                .filter(|c| c.profiles.len() > 1)
-                .map(|c| 30 + c.profiles.len() as i32 * 26)
-                .sum();
+            let shown: Vec<_> = st.audio.cards.iter().filter(|c| c.profiles.len() > 1).collect();
+            let profs: i32 = if shown.is_empty() {
+                0
+            } else {
+                let multi = shown.len() > 1;
+                24 + shown
+                    .iter()
+                    .map(|c| (if multi { 24 } else { 0 }) + c.profiles.len() as i32 * 26 + 6)
+                    .sum::<i32>()
+            };
             (420, 44 + 56 + list(st.audio.sinks.len()) + ports + profs + 60 + list(st.audio.sources.len()) + if apps > 0 { 30 + apps * 46 } else { 0 } + media + 50)
         }
         "media" => {
@@ -314,10 +317,13 @@ fn profiles(ui: &mut Ui, b: R, mut y: i32, cards: &[crate::audio::Card]) -> i32 
     }
     let t = ui.t;
     let multi = show.len() > 1;
+    ui.text_in(PX, R::new(b.x, y, b.w, 20), "профиль", t.text_dim);
+    y += 24;
     for c in show {
-        let title = if multi { format!("профиль · {}", c.desc) } else { "профиль".to_string() };
-        ui.text_in(PX, R::new(b.x, y, b.w, 20), &title, t.text_dim);
-        y += 24;
+        if multi {
+            ui.text_in(PX, R::new(b.x, y, b.w, 20), &c.desc, t.text_dim);
+            y += 24;
+        }
         for p in &c.profiles {
             let on = p.name == c.active;
             let r = R::new(b.x, y, b.w, 24);
