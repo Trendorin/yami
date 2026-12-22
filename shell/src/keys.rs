@@ -318,6 +318,10 @@ pub const BINDS: &[Bind] = &[
     b("mute", "media", "XF86AudioMute", LK, r#"spawn-sh "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle";"#, "без звука", "Mute", false),
     b("mic-mute", "media", "XF86AudioMicMute", LK, r#"spawn-sh "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle";"#, "микрофон выкл / вкл", "Mute microphone", false),
     b("play", "media", "XF86AudioPlay", LK, r#"spawn-sh "yami-shell msg media play-pause || playerctl play-pause";"#, "пауза / играть", "Play / pause", false),
+    // наушники (JBL и другие с AVRCP) шлют не только тумблер KEY_PLAYPAUSE, но и раздельные
+    // PLAYCD/PAUSECD: без бинда на паузу второе нажатие улетало в пустоту
+    b("pause", "media", "XF86AudioPause", LK, r#"spawn-sh "yami-shell msg media pause || playerctl pause";"#, "пауза", "Pause", false),
+    b("stop", "media", "XF86AudioStop", LK, r#"spawn-sh "yami-shell msg media stop || playerctl stop";"#, "стоп", "Stop", false),
     b("next", "media", "XF86AudioNext", LK, r#"spawn-sh "yami-shell msg media next || playerctl next";"#, "следующий трек", "Next track", false),
     b("prev", "media", "XF86AudioPrev", LK, r#"spawn-sh "yami-shell msg media previous || playerctl previous";"#, "предыдущий трек", "Previous track", false),
     b("bright-up", "media", "XF86MonBrightnessUp", LK, r#"spawn-sh "yami-shell msg bright up || brightnessctl set 5%+";"#, "ярче", "Brightness up", false),
@@ -917,6 +921,16 @@ mod tests {
         assert_eq!(super::auto_pairs(p(&[("fr", "")]), &["us"]), p(&[("fr", "")]));
         assert_eq!(super::auto_pairs(p(&[("ru", ""), ("de", "")]), &["ru"]), p(&[("de", ""), ("ru", "")]));
         assert_eq!(super::auto_pairs(p(&[("ru", "")]), &["ru"]), p(&[("us", ""), ("ru", "")]));
+    }
+
+    #[test]
+    fn separate_play_and_pause_keys_are_bound() {
+        // наушники с AVRCP шлют отдельные PLAYCD/PAUSECD (XF86AudioPlay/XF86AudioPause),
+        // а не только тумблер KEY_PLAYPAUSE: пауза без своего бинда не работала
+        let e = super::entries(&crate::config::Settings::default());
+        for k in ["XF86AudioPlay", "XF86AudioPause", "XF86AudioStop"] {
+            assert!(e.iter().any(|x| x.key == k), "{k} is bound");
+        }
     }
 
     #[test]
