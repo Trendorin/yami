@@ -272,6 +272,8 @@ pub const BINDS: &[Bind] = &[
     b("focus-last", "focus", "Mod+End", "", "focus-column-last;", "последняя колонка", "Last column", false),
     b("wheel-right", "focus", "Mod+Shift+WheelScrollDown", "", "focus-column-right;", "колёсико: колонка справа", "Wheel: column on the right", false),
     b("wheel-left", "focus", "Mod+Shift+WheelScrollUp", "", "focus-column-left;", "колёсико: колонка слева", "Wheel: column on the left", false),
+    b("wheel-right-2", "focus", "Mod+WheelScrollRight", "", "focus-column-right;", "колёсико: колонка справа (горизонтальное)", "Wheel: column on the right (horizontal)", false),
+    b("wheel-left-2", "focus", "Mod+WheelScrollLeft", "", "focus-column-left;", "колёсико: колонка слева (горизонтальное)", "Wheel: column on the left (horizontal)", false),
 
     b("move-left", "move", "Mod+Ctrl+Left", "", "move-column-left;", "колонку влево", "Move column left", false),
     b("move-right", "move", "Mod+Ctrl+Right", "", "move-column-right;", "колонку вправо", "Move column right", false),
@@ -281,6 +283,10 @@ pub const BINDS: &[Bind] = &[
     b("move-right-2", "move", "Mod+Ctrl+L", "", "move-column-right;", "колонку вправо (vim)", "Move column right (vim)", false),
     b("move-up-2", "move", "Mod+Ctrl+K", "", "move-window-up-or-to-workspace-up;", "окно выше (vim)", "Window up (vim)", false),
     b("move-down-2", "move", "Mod+Ctrl+J", "", "move-window-down-or-to-workspace-down;", "окно ниже (vim)", "Window down (vim)", false),
+    b("wheel-move-right", "move", "Mod+Ctrl+WheelScrollRight", "", "move-column-right;", "колёсико: колонку вправо", "Wheel: move column right", false),
+    b("wheel-move-left", "move", "Mod+Ctrl+WheelScrollLeft", "", "move-column-left;", "колёсико: колонку влево", "Wheel: move column left", false),
+    b("wheel-move-right-2", "move", "Mod+Ctrl+Shift+WheelScrollDown", "", "move-column-right;", "колёсико: колонку вправо (вертикальное)", "Wheel: move column right (vertical)", false),
+    b("wheel-move-left-2", "move", "Mod+Ctrl+Shift+WheelScrollUp", "", "move-column-left;", "колёсико: колонку влево (вертикальное)", "Wheel: move column left (vertical)", false),
 
     b("ws-1", "ws", "Mod+1", "", "focus-workspace 1;", "стол 1", "Workspace 1", false),
     b("ws-2", "ws", "Mod+2", "", "focus-workspace 2;", "стол 2", "Workspace 2", false),
@@ -306,6 +312,8 @@ pub const BINDS: &[Bind] = &[
     b("to-ws-down", "ws", "Mod+Shift+Page_Down", "", "move-column-to-workspace-down;", "колонку на стол ниже", "Column to workspace below", false),
     b("wheel-ws-down", "ws", "Mod+WheelScrollDown", "cooldown-ms=150", "focus-workspace-down;", "колёсико: стол ниже", "Wheel: workspace below", false),
     b("wheel-ws-up", "ws", "Mod+WheelScrollUp", "cooldown-ms=150", "focus-workspace-up;", "колёсико: стол выше", "Wheel: workspace above", false),
+    b("wheel-to-ws-down", "ws", "Mod+Ctrl+WheelScrollDown", "cooldown-ms=150", "move-column-to-workspace-down;", "колёсико: колонку на стол ниже", "Wheel: column to workspace below", false),
+    b("wheel-to-ws-up", "ws", "Mod+Ctrl+WheelScrollUp", "cooldown-ms=150", "move-column-to-workspace-up;", "колёсико: колонку на стол выше", "Wheel: column to workspace above", false),
 
     b("curtain", "shots", "Mod+Shift+H", NR, r#"spawn "yami-shell" "msg" "curtain";"#, "скрыть экран в трансляции", "Hide the screen from streams", true),
     b("shot", "shots", "Print", NR, r#"spawn "yami-shell" "msg" "screenshot";"#, "скриншот", "Screenshot", true),
@@ -917,6 +925,39 @@ mod tests {
         assert_eq!(super::auto_pairs(p(&[("fr", "")]), &["us"]), p(&[("fr", "")]));
         assert_eq!(super::auto_pairs(p(&[("ru", ""), ("de", "")]), &["ru"]), p(&[("de", ""), ("ru", "")]));
         assert_eq!(super::auto_pairs(p(&[("ru", "")]), &["ru"]), p(&[("us", ""), ("ru", "")]));
+    }
+
+    #[test]
+    fn mouse_wheel_window_control() {
+        // Mouse-first window control: the full twelve-bind wheel set.
+        let expected = [
+            ("Mod+WheelScrollDown", "focus-workspace-down;"),
+            ("Mod+WheelScrollUp", "focus-workspace-up;"),
+            ("Mod+WheelScrollRight", "focus-column-right;"),
+            ("Mod+WheelScrollLeft", "focus-column-left;"),
+            ("Mod+Shift+WheelScrollDown", "focus-column-right;"),
+            ("Mod+Shift+WheelScrollUp", "focus-column-left;"),
+            ("Mod+Ctrl+WheelScrollDown", "move-column-to-workspace-down;"),
+            ("Mod+Ctrl+WheelScrollUp", "move-column-to-workspace-up;"),
+            ("Mod+Ctrl+WheelScrollRight", "move-column-right;"),
+            ("Mod+Ctrl+WheelScrollLeft", "move-column-left;"),
+            ("Mod+Ctrl+Shift+WheelScrollDown", "move-column-right;"),
+            ("Mod+Ctrl+Shift+WheelScrollUp", "move-column-left;"),
+        ];
+        for (key, act) in expected {
+            let b = super::BINDS.iter().find(|b| b.key == key)
+                .unwrap_or_else(|| panic!("missing wheel bind {key}"));
+            assert_eq!(b.act, act, "wrong action for {key}");
+        }
+        let k = super::kdl(&crate::config::Settings::default());
+        for bind in super::BINDS.iter().filter(|b| b.key.contains("WheelScroll")) {
+            let line = if bind.opts.is_empty() {
+                format!("    {} {{ {} }}", bind.key, bind.act)
+            } else {
+                format!("    {} {} {{ {} }}", bind.key, bind.opts, bind.act)
+            };
+            assert!(k.contains(&line), "generated kdl is missing: {line}\n{k}");
+        }
     }
 
     #[test]
