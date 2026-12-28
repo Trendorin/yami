@@ -7,6 +7,7 @@
   rustPlatform,
   symlinkJoin,
   pkg-config,
+  freetype,
   libxkbcommon,
   linux-pam,
   wayland,
@@ -23,6 +24,12 @@ let
     lockFile = "${dir}/Cargo.lock";
     allowBuiltinFetchGit = true;
   };
+  # libraries the binaries open with dlopen: nothing links them, so the RUNPATH has to name the store copy
+  dlopened = libs: ''
+    for bin in $out/bin/*; do
+      [ -L "$bin" ] || patchelf --add-rpath ${lib.makeLibraryPath libs} "$bin"
+    done
+  '';
   common = {
     inherit version;
     # the tests draw panels offscreen with the user's fonts and settings: tools/check.sh runs them
@@ -32,6 +39,8 @@ let
       libxkbcommon
       wayland
     ];
+    # yami-px: hinted text and colour emoji
+    postFixup = dlopened [ freetype ];
     meta = {
       homepage = "https://github.com/Trendorin/yami";
       license = lib.licenses.mit;
@@ -110,10 +119,10 @@ let
   view = module "yami-view" { postInstall = desktop "yami-view"; };
   play = module "yami-play" {
     postInstall = desktop "yami-play";
-    # yami-play loads libmpv with dlopen; the binary's RUNPATH lets it find the store copy
-    postFixup = ''
-      patchelf --add-rpath ${lib.makeLibraryPath [ mpv-unwrapped ]} $out/bin/yami-play
-    '';
+    postFixup = dlopened [
+      freetype
+      mpv-unwrapped
+    ];
   };
   shot = module "yami-shot" { };
   greet = module "yami-greet" {

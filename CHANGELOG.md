@@ -40,6 +40,7 @@ has its Russian line in CHANGELOG.ru.md: `tools/check.sh` checks that.
 - Text on screens with a scale (125 %, 150 %): letters and spaces stand evenly, words no longer run together.
 - Settings → bar: in the small picture of a crowded bar the middle modules no longer cover the right ones.
 - The shell starts about twice as fast: it looks its fonts up all at once instead of one by one.
+- NixOS: the shell and its modules find FreeType. Emoji are in colour again (half of the picker was blank) and regular fonts are hinted.
 
 ## 4.0.0
 
