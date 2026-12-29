@@ -29,6 +29,7 @@ has its Russian line in CHANGELOG.ru.md: `tools/check.sh` checks that.
 - The wallpaper effect sends the compositor a few larger pieces instead of hundreds of small ones (#90).
 - Desk mode: with two maximized windows on one workspace Alt+Tab went to the other window but left the first one on the screen. The window you go to is now always the one on top, also when a program maximized itself.
 - yami-niri did not build where libdisplay-info is already 0.4 (Arch, CachyOS and others, #89). It builds there now, and says before the long build when a system library does not fit.
+- Screen sharing and global shortcuts work on NixOS again: the portal runs there as `.xdg-desktop-portal-wrapped`, and yami-agents turned every request down without opening its window.
 - An update no longer spends twenty minutes on a yami-niri that has already failed to build here: it is tried again when the fork or the system library changes. The packaged niri works meanwhile.
 - Several screens: unplugging a monitor and plugging it back on a locked screen no longer ends the shell. Desktop widgets and icons keep to the leftmost screen instead of moving to a random one.
 - GNOME Keyring is installed only when the system has no password store yet: KWallet, KeePassXC, oo7 and others are left as they are, and the portal settings name the store that is there. On NixOS `services.gnome.gnome-keyring.enable = false` is enough to go without it.

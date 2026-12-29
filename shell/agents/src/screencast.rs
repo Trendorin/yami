@@ -48,6 +48,14 @@ pub(crate) async fn portal_owner(conn: &zbus::Connection) -> Option<zbus::names:
     dbus.get_name_owner(name).await.ok()
 }
 
+/// имя файла портала: сам xdg-desktop-portal или его бэкенд. Обёртки Nix (wrapProgram) прячут
+/// настоящий бинарь под именем `.имя-wrapped`
+fn is_portal_name(file: &str) -> bool {
+    let n = file.strip_suffix(" (deleted)").unwrap_or(file);
+    let n = n.strip_prefix('.').and_then(|n| n.strip_suffix("-wrapped")).unwrap_or(n);
+    n == "xdg-desktop-portal" || n.starts_with("xdg-desktop-portal-")
+}
+
 /// вызов пришёл от самого xdg-desktop-portal, а не от произвольного приложения на шине
 pub(crate) async fn from_portal(hdr: &zbus::message::Header<'_>, conn: &zbus::Connection) -> bool {
     let Some(sender) = hdr.sender() else { return false };
@@ -59,11 +67,7 @@ pub(crate) async fn from_portal(hdr: &zbus::message::Header<'_>, conn: &zbus::Co
     let Ok(sender_bus) = zbus::names::BusName::try_from(sender.as_str()) else { return false };
     let Ok(pid) = dbus.get_connection_unix_process_id(sender_bus).await else { return false };
     let Ok(exe) = std::fs::read_link(format!("/proc/{pid}/exe")) else { return false };
-    let name_ok = exe.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-        let base = n.strip_suffix(" (deleted)").unwrap_or(n);
-        base == "xdg-desktop-portal" || base.starts_with("xdg-desktop-portal-")
-    });
-    if !name_ok {
+    if !exe.file_name().and_then(|n| n.to_str()).is_some_and(is_portal_name) {
         return false;
     }
     // системный портал принадлежит root и не доступен пользователю на запись (подмена локальной копией не пройдёт)
@@ -388,5 +392,20 @@ impl ScreenCast {
     #[zbus(property, name = "version")]
     fn version(&self) -> u32 {
         5
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_portal_name;
+
+    #[test]
+    fn portal_names() {
+        for ok in ["xdg-desktop-portal", "xdg-desktop-portal-gnome", "xdg-desktop-portal (deleted)", ".xdg-desktop-portal-wrapped", ".xdg-desktop-portal-wrapped (deleted)"] {
+            assert!(is_portal_name(ok), "{ok}");
+        }
+        for bad in ["", "python3", "xdg-desktop-portals", ".xdg-desktop-portal", "xdg-desktop-portal2", ".python3-wrapped", ".xdg-desktop-portals-wrapped"] {
+            assert!(!is_portal_name(bad), "{bad}");
+        }
     }
 }
