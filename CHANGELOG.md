@@ -12,6 +12,7 @@ has its Russian line in CHANGELOG.ru.md: `tools/check.sh` checks that.
 ### Fixed
 
 - Settings → updates: «the login screen changed» goes away once it is installed. On systems without SDDM the installer reported a failure after a good install, and the line stayed.
+- `yami recolor` no longer reformats `kdeglobals`: only yami's sections (`[Colors:*]`, `[WM]`) and the `ColorScheme`/`widgetStyle` keys change, repeated `[General]`/`[KDE]` sections are handled, and the rest of the file keeps its lines, comments and formatting; `revert` removes only yami's sections and keys and keeps your lines.
 
 ## 4.0.1
 

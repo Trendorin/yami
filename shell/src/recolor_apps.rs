@@ -143,12 +143,195 @@ fn kv_set(kv: &mut Vec<(String, String)>, k: &str, v: &str) {
     }
 }
 
-fn section<'a>(cfg: &'a mut Sections, name: &str) -> &'a mut Vec<(String, String)> {
-    let at = cfg.iter().position(|(s, _)| s == name).unwrap_or_else(|| {
-        cfg.push((name.to_string(), vec![]));
-        cfg.len() - 1
-    });
-    &mut cfg[at].1
+fn line_has_break(s: &str) -> bool {
+    s.chars().last().is_some_and(|c| matches!(c, '\n' | '\r' | '\x0b' | '\x0c' | '\x1c' | '\x1d' | '\x1e' | '\u{85}' | '\u{2028}' | '\u{2029}'))
+}
+
+fn ini_section_name(chunk: &str) -> Option<&str> {
+    let t = chunk.trim();
+    (t.starts_with('[') && t.ends_with(']')).then_some(t)
+}
+
+fn ini_add_section(lines: &mut Vec<String>, section: &str, body: &[String], eol: &str) {
+    if let Some(last) = lines.last_mut() {
+        if !line_has_break(last) {
+            last.push_str(eol);
+        }
+    }
+    if lines.last().is_some_and(|l| !l.trim().is_empty()) {
+        lines.push(eol.to_string());
+    }
+    lines.push(format!("{section}{eol}"));
+    lines.extend(body.iter().map(|l| format!("{l}{eol}")));
+}
+
+fn ini_section_bounds(lines: &[String], h: usize) -> usize {
+    let mut end = h + 1;
+    while end < lines.len() && ini_section_name(&lines[end]).is_none() {
+        end += 1;
+    }
+    end
+}
+
+/// ключ во всех одноимённых секциях (повтор [General]/[KDE] в kdeglobals не должен оставить старое значение)
+fn ini_text_key_set(lines: &mut Vec<String>, section: &str, key: &str, val: &str, eol: &str) {
+    let heads: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| ini_section_name(l) == Some(section)).map(|(i, _)| i).collect();
+    if heads.is_empty() {
+        ini_add_section(lines, section, &[format!("{key}={val}")], eol);
+        return;
+    }
+    let mut hit = false;
+    for &h in &heads {
+        let end = ini_section_bounds(lines, h);
+        let mut l = h + 1;
+        while l < end {
+            let t = lines[l].trim_start();
+            if !t.starts_with('#') && !t.starts_with(';') && t.split_once('=').is_some_and(|(k, _)| k.trim() == key) {
+                lines[l] = format!("{key}={val}{eol}");
+                hit = true;
+            }
+            l += 1;
+        }
+    }
+    if !hit {
+        let h = heads[0];
+        let end = ini_section_bounds(lines, h);
+        let mut at = end;
+        while at > h + 1 && lines[at - 1].trim().is_empty() {
+            at -= 1;
+        }
+        if at > 0 && !line_has_break(&lines[at - 1]) {
+            lines[at - 1].push_str(eol);
+        }
+        lines.insert(at, format!("{key}={val}{eol}"));
+    }
+}
+
+/// убрать key=val из всех одноимённых секций, не трогая комментарии и чужие ключи
+fn ini_text_key_remove(lines: &mut Vec<String>, section: &str, key: &str, val: &str) {
+    let mut i = 0;
+    while i < lines.len() {
+        if ini_section_name(&lines[i]) != Some(section) {
+            i += 1;
+            continue;
+        }
+        let mut end = ini_section_bounds(lines, i);
+        let mut j = i + 1;
+        while j < end {
+            let t = lines[j].trim_start();
+            if !t.starts_with('#') && !t.starts_with(';') && t.split_once('=').is_some_and(|(k, v)| k.trim() == key && v.trim() == val) {
+                lines.remove(j);
+                end -= 1;
+            } else {
+                j += 1;
+            }
+        }
+        i += 1;
+    }
+}
+
+/// пустую секцию убираем только из тех, что ведёт yami ([Colors:*]/[WM] и ключи в [General]/[KDE]):
+/// пустая секция человека остаётся
+fn ini_text_drop_empty_yami_sections(lines: &mut Vec<String>) {
+    let mut i = 0;
+    while i < lines.len() {
+        let managed = ini_section_name(&lines[i]).is_some_and(|s| KDE_SECTIONS.contains(&s) || s == "[General]" || s == "[KDE]");
+        if !managed {
+            i += 1;
+            continue;
+        }
+        let j = ini_section_bounds(lines, i);
+        if (i + 1..j).all(|k| lines[k].trim().is_empty()) {
+            lines.drain(i..j);
+        } else {
+            i = j;
+        }
+    }
+}
+
+fn kdeglobals_was_yami(existing: &str) -> bool {
+    ini_parse(existing).iter().any(|(s, kv)| s == "[General]" && kv.iter().any(|(k, v)| k == "ColorScheme" && v == "Yami"))
+}
+
+/// откат схемы в kdeglobals на уровне строк: убираем только наши секции/ключи, остальные
+/// строки, комментарии и форматирование остаются. None — если значимых строк не осталось.
+fn kdeglobals_revert(existing: &str) -> Option<String> {
+    if !kdeglobals_was_yami(existing) {
+        return Some(existing.to_string());
+    }
+    let mut lines: Vec<String> = lines_keep(existing).into_iter().map(String::from).collect();
+    let mut i = 0;
+    while i < lines.len() {
+        if ini_section_name(&lines[i]).is_some_and(|s| KDE_SECTIONS.contains(&s)) {
+            let j = ini_section_bounds(&lines, i);
+            lines.drain(i..j);
+        } else {
+            i += 1;
+        }
+    }
+    ini_text_key_remove(&mut lines, "[General]", "ColorScheme", "Yami");
+    ini_text_key_remove(&mut lines, "[KDE]", "widgetStyle", "Fusion");
+    ini_text_drop_empty_yami_sections(&mut lines);
+    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        lines.pop();
+    }
+    if lines.iter().all(|l| l.trim().is_empty()) {
+        return None;
+    }
+    Some(lines.concat())
+}
+
+const KDE_SECTIONS: [&str; 9] = ["[Colors:Window]", "[Colors:View]", "[Colors:Button]", "[Colors:Selection]", "[Colors:Tooltip]", "[Colors:Complementary]", "[Colors:Header]", "[Colors:Header][Inactive]", "[WM]"];
+
+/// kdeglobals: заменяем только секции [Colors:*] и [WM] да ключи ColorScheme/widgetStyle,
+/// остальные строки (комментарии, пустые, порядок, форматирование) остаются как были
+fn kdeglobals_merge(existing: &str, scheme: &str) -> String {
+    let eol = if existing.contains("\r\n") { "\r\n" } else { "\n" };
+    let generated: Vec<(String, Vec<String>)> = ini_parse(scheme)
+        .into_iter()
+        .filter(|(s, _)| KDE_SECTIONS.contains(&s.as_str()))
+        .map(|(s, kv)| (s, kv.into_iter().map(|(k, v)| format!("{k}={v}")).collect()))
+        .collect();
+    let mut lines: Vec<String> = lines_keep(existing).into_iter().map(String::from).collect();
+    let mut seen: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let Some(sec) = ini_section_name(&lines[i]).map(String::from) else {
+            i += 1;
+            continue;
+        };
+        let Some((_, body)) = generated.iter().find(|(s, _)| *s == sec) else {
+            i += 1;
+            continue;
+        };
+        let mut j = i + 1;
+        while j < lines.len() && ini_section_name(&lines[j]).is_none() {
+            j += 1;
+        }
+        let mut k = j;
+        while k > i + 1 && lines[k - 1].trim().is_empty() {
+            k -= 1;
+        }
+        if seen.contains(&sec) {
+            lines.drain(i..k);
+            continue;
+        }
+        seen.push(sec.clone());
+        let mut block = vec![format!("{sec}{eol}")];
+        block.extend(body.iter().map(|l| format!("{l}{eol}")));
+        let n = block.len();
+        lines.splice(i..k, block);
+        i += n;
+    }
+    ini_text_key_set(&mut lines, "[General]", "ColorScheme", "Yami", eol);
+    // программы KDE сами включают Breeze, если он стоит; Fusion — чтобы работал наш QSS
+    ini_text_key_set(&mut lines, "[KDE]", "widgetStyle", "Fusion", eol);
+    for (sec, body) in &generated {
+        if !seen.contains(sec) {
+            ini_add_section(&mut lines, sec, body, eol);
+        }
+    }
+    lines.concat()
 }
 
 pub fn kde(cx: &Cx, p: &P) -> Res {
@@ -169,17 +352,11 @@ pub fn kde(cx: &Cx, p: &P) -> Res {
     let scheme = out.join("\n");
     write(&cx.data.join("color-schemes/Yami.colors"), &scheme)?;
     let target = cx.cfg.join("kdeglobals");
-    let mut cfg = if target.exists() { ini_parse(&std::fs::read_to_string(&target)?) } else { vec![] };
-    for (sec, kv) in ini_parse(&scheme) {
-        if sec.starts_with("[Colors:") || sec == "[WM]" {
-            *section(&mut cfg, &sec) = kv;
-        } else if sec == "[General]" {
-            kv_set(section(&mut cfg, &sec), "ColorScheme", "Yami");
-        }
+    let old = if target.exists() { std::fs::read_to_string(&target)? } else { String::new() };
+    let text = kdeglobals_merge(&old, &scheme);
+    if text == old {
+        return Ok(());
     }
-    // программы KDE сами включают Breeze, если он стоит; Fusion — чтобы работал наш QSS
-    kv_set(section(&mut cfg, "[KDE]"), "widgetStyle", "Fusion");
-    let text = cfg.iter().map(|(s, kv)| format!("{s}\n{}", kv.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("\n"))).collect::<Vec<_>>().join("\n\n") + "\n";
     write(&target, &text)
 }
 
@@ -1515,23 +1692,13 @@ pub fn revert(cx: &Cx) -> Res {
     }
     let kdeg = cx.cfg.join("kdeglobals");
     if let Ok(t) = read_lossy(&kdeg) {
-        let mut secs = ini_parse(&t);
-        let was_yami = secs.iter().any(|(s, kv)| s == "[General]" && kv.iter().any(|(k, v)| k == "ColorScheme" && v == "Yami"));
-        if was_yami {
-            secs.retain(|(s, _)| !s.starts_with("[Colors:") && s != "[WM]");
-            for (s, kv) in &mut secs {
-                if s == "[General]" {
-                    kv.retain(|(k, v)| !(k == "ColorScheme" && v == "Yami"));
-                } else if s == "[KDE]" {
-                    kv.retain(|(k, v)| !(k == "widgetStyle" && v == "Fusion"));
-                }
-            }
-            secs.retain(|(_, kv)| !kv.is_empty());
-            if secs.is_empty() {
-                let _ = std::fs::remove_file(&kdeg);
-            } else {
-                let text = secs.iter().map(|(s, kv)| format!("{s}\n{}", kv.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("\n"))).collect::<Vec<_>>().join("\n\n") + "\n";
+        match kdeglobals_revert(&t) {
+            Some(text) if text == t => {}
+            Some(text) => {
                 let _ = write_keep(&kdeg, &text);
+            }
+            None => {
+                let _ = std::fs::remove_file(&kdeg);
             }
         }
     }
@@ -1691,5 +1858,81 @@ mod tests {
         assert_eq!(revert_starship(star), "format = \"$all\"\n\n[character]\nsuccess_symbol = \">\"\n");
         let uj = "user_pref(\"foo.bar\", 1);\n// yami: file dialogs through the portal (yami-files)\nuser_pref(\"widget.use-xdg-desktop-portal.file-picker\", 1);\n";
         assert_eq!(revert_firefox_user_js(uj), "user_pref(\"foo.bar\", 1);\n");
+    }
+
+    #[test]
+    fn kdeglobals_merge_touches_only_managed_sections_and_keys() {
+        let scheme = "[General]\nColorScheme=Yami\nName=YAMI\n\n[KDE]\ncontrast=4\n\n[Colors:Window]\nBackgroundNormal=1,1,1\nBackgroundAlternate=2,2,2\n\n[Colors:Header][Inactive]\nBackgroundNormal=3,3,3\n\n[WM]\nactiveBackground=4,4,4\nactiveForeground=5,5,5\n";
+        let existing = "# user comment\n[General]\nColorScheme=Breeze\nName=KeepMe\n\n# keep me\n[KDE]\nwidgetStyle=Breeze\ncontrast=9\n\n[Colors:Window]\nBackgroundNormal=9,9,9\n# inside managed section\n\n[UserSection]\nfoo = bar\n\n[WM]\nactiveBackground=8,8,8\n\n[Colors:Custom]\nx=y\n";
+        let merged = kdeglobals_merge(existing, scheme);
+        // строки вне управляемых секций/ключей нетронуты
+        assert!(merged.starts_with("# user comment\n[General]\nColorScheme=Yami\nName=KeepMe\n\n# keep me\n[KDE]\nwidgetStyle=Fusion\ncontrast=9\n"));
+        assert!(merged.contains("\n\n[UserSection]\nfoo = bar\n\n"));
+        assert!(merged.contains("\n\n[Colors:Custom]\nx=y\n"));
+        // управляемая секция заменена целиком, комментарий внутри неё ушёл
+        assert!(merged.contains("[Colors:Window]\nBackgroundNormal=1,1,1\nBackgroundAlternate=2,2,2\n"));
+        assert!(!merged.contains("inside managed section"));
+        assert!(merged.contains("[WM]\nactiveBackground=4,4,4\nactiveForeground=5,5,5\n"));
+        assert!(merged.contains("[Colors:Header][Inactive]\nBackgroundNormal=3,3,3\n"));
+        // повторный прогон ничего не меняет
+        assert_eq!(kdeglobals_merge(&merged, scheme), merged);
+        // пустой файл получает нужные секции
+        let fresh = kdeglobals_merge("", scheme);
+        assert!(fresh.starts_with("[General]\nColorScheme=Yami\n\n[KDE]\nwidgetStyle=Fusion\n"));
+        assert!(fresh.contains("[Colors:Window]\nBackgroundNormal=1,1,1\n"));
+        assert_eq!(kdeglobals_merge(&fresh, scheme), fresh);
+    }
+
+    #[test]
+    fn kdeglobals_merge_handles_duplicate_sections_and_crlf() {
+        let scheme = "[General]\nColorScheme=Yami\nName=YAMI\n\n[KDE]\ncontrast=4\n\n[Colors:Window]\nBackgroundNormal=1,1,1\n\n[WM]\nactiveBackground=4,4,4\n";
+        let existing = "[General]\r\nColorScheme=Breeze\r\nName=Keep\r\n[General]\r\nColorScheme=Other\r\n[KDE]\r\nwidgetStyle=Breeze\r\n[KDE]\r\nwidgetStyle=Other\r\n[Colors:Window]\r\nBackgroundNormal=9,9,9\r\n[Colors:Window]\r\nBackgroundNormal=8,8,8\r\n[User]\r\nx=y\r\n";
+        let merged = kdeglobals_merge(existing, scheme);
+        assert!(!merged.replace("\r\n", "").contains('\n'));
+        assert_eq!(merged.matches("ColorScheme=Yami\r\n").count(), 2);
+        assert_eq!(merged.matches("widgetStyle=Fusion\r\n").count(), 2);
+        assert_eq!(merged.matches("[Colors:Window]\r\n").count(), 1);
+        assert!(merged.contains("BackgroundNormal=1,1,1\r\n") && !merged.contains("BackgroundNormal=8,8,8"));
+        assert!(merged.contains("[User]\r\nx=y\r\n") && merged.contains("Name=Keep\r\n"));
+        assert_eq!(kdeglobals_merge(&merged, scheme), merged);
+        // откат тоже сохраняет CRLF и чужие строки
+        let reverted = kdeglobals_revert(&merged).unwrap();
+        assert!(!reverted.replace("\r\n", "").contains('\n'));
+        assert!(reverted.contains("[User]\r\nx=y\r\n") && reverted.contains("Name=Keep\r\n"));
+        assert!(!reverted.contains("ColorScheme=Yami") && !reverted.contains("widgetStyle=Fusion") && !reverted.contains("[Colors:Window]\r\n") && !reverted.contains("[WM]\r\n"));
+    }
+
+    #[test]
+    fn kdeglobals_revert_preserves_user_lines_and_drops_only_yami() {
+        let scheme = "[General]\nColorScheme=Yami\nName=YAMI\n\n[KDE]\ncontrast=4\n\n[Colors:Window]\nBackgroundNormal=1,1,1\n\n[WM]\nactiveBackground=4,4,4\n";
+        let user = "# mine\n[General]\nColorScheme=Breeze\nName=Keep\n\n# keep me\n[User]\nfoo=bar\n\n[Colors:Custom]\ncustom=1\n";
+        let merged = kdeglobals_merge(user, scheme);
+        assert!(merged.contains("# mine\n") && merged.contains("# keep me\n"));
+        assert!(merged.contains("[Colors:Window]\n") && merged.contains("[WM]\n"));
+        let reverted = kdeglobals_revert(&merged).unwrap();
+        assert!(reverted.contains("# mine\n") && reverted.contains("# keep me\n"));
+        assert!(reverted.contains("Name=Keep\n") && reverted.contains("[User]\nfoo=bar\n"));
+        assert!(reverted.contains("[Colors:Custom]\ncustom=1\n"));
+        assert!(!reverted.contains("ColorScheme=Yami") && !reverted.contains("widgetStyle=Fusion"));
+        assert!(!reverted.contains("[Colors:Window]") && !reverted.contains("[WM]") && !reverted.contains("[KDE]"));
+        assert_eq!(kdeglobals_revert(&reverted).as_deref(), Some(reverted.as_str()));
+        // только наш файл — удаляется целиком (None)
+        let yami_only = kdeglobals_merge("", scheme);
+        assert_eq!(kdeglobals_revert(&yami_only), None);
+    }
+
+    #[test]
+    fn kdeglobals_revert_keeps_empty_user_sections_and_drops_empty_yami_ones() {
+        let scheme = "[General]\nColorScheme=Yami\nName=YAMI\n\n[KDE]\ncontrast=4\n\n[Colors:Window]\nBackgroundNormal=1,1,1\n";
+        // пустая секция человека и секция с одним комментарием должны пережить откат;
+        // опустевшие после удаления наших ключей [General]/[KDE] и наши секции — уйти
+        let user = "[User]\n\n[Commented]\n# only a comment\n";
+        let merged = kdeglobals_merge(user, scheme);
+        assert!(merged.contains("[User]\n") && merged.contains("ColorScheme=Yami") && merged.contains("widgetStyle=Fusion"));
+        let reverted = kdeglobals_revert(&merged).unwrap();
+        assert!(reverted.contains("[User]\n"), "empty user section kept: {reverted:?}");
+        assert!(reverted.contains("[Commented]\n# only a comment\n"), "commented user section kept: {reverted:?}");
+        assert!(!reverted.contains("[General]") && !reverted.contains("[KDE]"), "empty yami sections dropped: {reverted:?}");
+        assert!(!reverted.contains("[Colors:Window]"), "yami color section dropped: {reverted:?}");
     }
 }

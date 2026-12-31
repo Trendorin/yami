@@ -254,6 +254,10 @@ fuzzel, Vesktop and Equibop (settings → colours → apps → «ready templates
 your templates, and the app needs one line of its own config that the list shows (`theme = yami`,
 `include yami`…). Each writes only its own file next to the app's config.
 
+Where yami writes into a file you share with a program, it changes only its own part:
+
+- KDE: in `~/.config/kdeglobals` only the sections yami owns (`[Colors:*]`, `[WM]`) and the `[General]` `ColorScheme` and `[KDE]` `widgetStyle` keys are replaced (the keys in every copy of a repeated `[General]` or `[KDE]` section, and a repeated managed section is kept once); inside the managed sections yami's lines replace everything, comments and blank lines included, while the rest of the file keeps its lines, comments and formatting. `revert` works line by line: it drops only those sections and keys and any managed section left empty, keeping your lines and even an empty section of your own; it deletes the file when nothing is left.
+
 Settings → color → apps lists what came out of each template: written, changed by hand (an
 «overwrite» button renders it over your edit and keeps that as `*.bak-yami`), an unknown colour, no
 `yami-output` line or a target outside those folders. In a terminal, `yami templates` renders them
