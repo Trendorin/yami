@@ -137,8 +137,10 @@ uninstall() {
   if grep -qs 'Inherits=yami-' "$data/icons/default/index.theme" 2>/dev/null; then
     rm -f -- "$data/icons/default/index.theme"
   fi
-  # the MangoHud config recolor wrote (one without its mark is the user's own)
-  head -1 "$CFG/MangoHud/MangoHud.conf" 2>/dev/null | grep -qE '^# yami: written by (tools/theme.py|yami recolor)' && rm -f -- "$CFG/MangoHud/MangoHud.conf"
+  # the MangoHud config recolor wrote (one without its mark is the user's own); keep a copy first
+  head -1 "$CFG/MangoHud/MangoHud.conf" 2>/dev/null | grep -qE '^# yami: written by (tools/theme.py|yami recolor)' &&
+    cp -p -- "$CFG/MangoHud/MangoHud.conf" "$CFG/MangoHud/MangoHud.conf.bak-yami-${STAMP:-$(date +%Y%m%d-%H%M%S)}" 2>/dev/null &&
+    rm -f -- "$CFG/MangoHud/MangoHud.conf"
   # keep user backups ($data/yami/backups) and paired phone keys ($data/yami/connect); remove only fonts and empty dir
   rm -rf -- "$data/fonts/yami"
   rmdir "$data/yami" 2>/dev/null || true

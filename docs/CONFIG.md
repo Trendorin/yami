@@ -254,6 +254,10 @@ fuzzel, Vesktop and Equibop (settings → colours → apps → «ready templates
 your templates, and the app needs one line of its own config that the list shows (`theme = yami`,
 `include yami`…). Each writes only its own file next to the app's config.
 
+Where yami writes into a file you share with a program, it changes only its own part:
+
+- MangoHud: a file whose first line is yami's is merged key by key; yami's keys and flags are updated in place, keeping your lines and comments (an inline comment on a yami line stays, and a flag is known by its first word, so `fps # mine` is yami's `fps`); a file without that first line is not touched at all. `revert` removes yami's marker, keys and flags (whole lines, so a comment at the end of a yami key line goes too) and deletes the file only when nothing of your own is left; the uninstaller copies a marked `MangoHud.conf` to `MangoHud.conf.bak-yami-*` before removing it.
+
 Settings → color → apps lists what came out of each template: written, changed by hand (an
 «overwrite» button renders it over your edit and keeps that as `*.bak-yami`), an unknown colour, no
 `yami-output` line or a target outside those folders. In a terminal, `yami templates` renders them
@@ -473,7 +477,10 @@ monitors to `/var/lib/yami-greet/look`; the login screen reads them at its next 
 | `gameGamemode` | `true` | the focused game is registered with gamemoded (no `gamemoderun %command%` needed) |
 
 MangoHud gets a config in the palette and the pixel font (`~/.config/MangoHud/MangoHud.conf`) as
-long as its first line is yami's; delete that line and `yami recolor` never touches it again.
+long as its first line is yami's; palette changes then merge into it key by key, keeping lines
+and comments you add, including a comment at the end of a yami line. `yami recolor --revert`
+takes out yami's marker, keys and flags (lines yami owns) and deletes the file only when nothing
+of your own is left. Delete the first line and `yami recolor` never touches it again.
 
 ### Services
 
