@@ -231,6 +231,54 @@ pub fn cursor_theme(p: &P, d: &Path, name: &str) -> Res {
     write(&d.join("index.theme"), &format!("[Icon Theme]\nName={name}\nComment=yami pixel cursor ({})\nInherits=Adwaita\n", p.g("accent")))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DefaultCursor {
+    Missing,
+    Yami,
+    User,
+}
+
+fn default_cursor_marker() -> String {
+    format!("# YAMI: written by {WHO} (settings → look → cursor)")
+}
+
+/// наш index.theme: помеченный yami, либо старый без пометки, но где ВСЕ наследники из Inherits= —
+/// имена yami-<hex>[-l]; чужой `Inherits=yami-foo` или `Adwaita,yami-…` остаётся пользовательским
+pub(crate) fn default_cursor_owned(text: &str) -> bool {
+    let marker = default_cursor_marker();
+    let mut entries = 0usize;
+    let mut legacy_ok = true;
+    for l in text.lines() {
+        let t = l.trim();
+        if t == marker {
+            return true;
+        }
+        if let Some(v) = t.strip_prefix("Inherits=") {
+            for n in v.split(',') {
+                entries += 1;
+                legacy_ok &= is_old_cursor(n.trim());
+            }
+        }
+    }
+    entries > 0 && legacy_ok
+}
+
+fn classify_default_cursor(existing: Option<&str>) -> DefaultCursor {
+    match existing {
+        None => DefaultCursor::Missing,
+        Some(t) if default_cursor_owned(t) => DefaultCursor::Yami,
+        Some(_) => DefaultCursor::User,
+    }
+}
+
+/// новый index.theme курсора по умолчанию — только если файла нет или он уже наш
+fn default_cursor_text(existing: Option<&str>, name: &str) -> Option<String> {
+    match classify_default_cursor(existing) {
+        DefaultCursor::Missing | DefaultCursor::Yami => Some(format!("{}\n[Icon Theme]\nName=default\nInherits={name}\n", default_cursor_marker())),
+        DefaultCursor::User => None,
+    }
+}
+
 /// тема yami-<акцент>, niri и программы переключаются на неё (~/.config/yami/niri/cursor.kdl). В
 /// настройках: пиксельный, любой установленный набор или «не трогать», размер
 pub fn cursor(cx: &Cx, p: &P) -> Res {
@@ -268,8 +316,16 @@ pub fn cursor(cx: &Cx, p: &P) -> Res {
     }
     write(&kdl, &format!("// yami: written by {WHO} (shell settings → look → cursor)\ncursor {{\n    xcursor-theme \"{name}\"\n    xcursor-size {size}\n}}\nenvironment {{\n    XCURSOR_THEME \"{name}\"\n    XCURSOR_SIZE \"{size}\"\n}}\n"))?;
     crate::hyprcfg::cursor(&cx.cfg, Some((&name, size as i32)));
-    // X11-программам (xwayland-satellite) — тема по умолчанию
-    write(&icons.join("default/index.theme"), &format!("[Icon Theme]\nName=default\nInherits={name}\n"))?;
+    // X11-программам (xwayland-satellite) — тема по умолчанию; чужую не перезаписываем
+    let def = icons.join("default/index.theme");
+    let existing = match std::fs::read_to_string(&def) {
+        Ok(t) => Some(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => Some(String::new()),
+    };
+    if let Some(text) = default_cursor_text(existing.as_deref(), &name) {
+        write(&def, &text)?;
+    }
     for v in ["3.0", "4.0"] {
         let ini = cx.cfg.join(format!("gtk-{v}/settings.ini"));
         if ini.exists() {
@@ -375,5 +431,37 @@ mod tests {
         assert!(is_old_cursor("yami-c4161c"));
         assert!(is_old_cursor("yami-c4161c-l"));
         assert!(!is_old_cursor("yami-cursor"));
+    }
+
+    #[test]
+    fn default_cursor_is_written_only_when_missing_or_yami_owned() {
+        assert_eq!(classify_default_cursor(None), DefaultCursor::Missing);
+        let generated = default_cursor_text(None, "yami-c4161c").unwrap();
+        assert!(generated.starts_with("# YAMI"));
+        assert!(generated.contains("Inherits=yami-c4161c\n"));
+        assert_eq!(classify_default_cursor(Some(&generated)), DefaultCursor::Yami);
+        // yami → свой набор (Inherits=Adwaita, файл всё ещё наш) → yami снова обновляет
+        let custom = default_cursor_text(Some(&generated), "Adwaita").unwrap();
+        assert!(custom.contains("Inherits=Adwaita\n") && custom.starts_with("# YAMI"));
+        assert_eq!(classify_default_cursor(Some(&custom)), DefaultCursor::Yami);
+        let back = default_cursor_text(Some(&custom), "yami-ff0000").unwrap();
+        assert!(back.contains("Inherits=yami-ff0000\n"));
+        // старый файл без пометки узнаём только по строгому имени курсора yami
+        let legacy = "[Icon Theme]\nName=default\nInherits=yami-c4161c\n";
+        assert_eq!(classify_default_cursor(Some(legacy)), DefaultCursor::Yami);
+        assert!(default_cursor_text(Some(legacy), "yami-ff0000").unwrap().contains("Inherits=yami-ff0000"));
+        // несколько yami-имён — ещё наш; user-имя в списке — уже пользовательский
+        assert!(default_cursor_text(Some("Inherits=yami-c4161c,yami-c4161c-l\n"), "yami-ff0000").is_some());
+        assert_eq!(default_cursor_text(Some("Inherits=Bibata,yami-c4161c-l\n"), "yami-ff0000"), None);
+        assert_eq!(default_cursor_text(Some("Inherits=\n"), "yami-ff0000"), None);
+        assert!(default_cursor_text(None, "yami-ff0000").is_some());
+        // чужой файл не трогаем, даже если в Inherits похожее имя
+        let user = "[Icon Theme]\nName=default\nInherits=Adwaita\n";
+        assert_eq!(classify_default_cursor(Some(user)), DefaultCursor::User);
+        assert_eq!(default_cursor_text(Some(user), "yami-ff0000"), None);
+        assert_eq!(default_cursor_text(Some(""), "yami-ff0000"), None);
+        assert_eq!(default_cursor_text(Some("Inherits=yami-foo\n"), "yami-ff0000"), None);
+        assert_eq!(default_cursor_text(Some("Inherits=my-yami-cursor\n"), "yami-ff0000"), None);
+        assert!(!default_cursor_owned("Inherits=yami-foo\n"));
     }
 }

@@ -12,6 +12,7 @@ has its Russian line in CHANGELOG.ru.md: `tools/check.sh` checks that.
 ### Fixed
 
 - Settings → updates: «the login screen changed» goes away once it is installed. On systems without SDDM the installer reported a failure after a good install, and the line stayed.
+- `yami recolor` no longer overwrites a default X11 cursor of your own: `~/.local/share/icons/default/index.theme` is marked `# YAMI: written by …` and rewritten only when it is missing, yami's own, or an old unmarked yami file whose every `Inherits=` entry (at least one) names a yami pixel cursor (`yami-` and six hex digits, `-l` allowed); `revert` and the uninstaller remove it only by the same rule.
 
 ## 4.0.1
 

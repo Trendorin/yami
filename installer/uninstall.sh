@@ -37,6 +37,32 @@ _drop_owned() {
   if _has_header "$@"; then rm -f -- "$1"; fi
 }
 
+# default X11 cursor: ours if it has the yami marker, or (legacy unmarked) every Inherits= entry is
+# yami-<6hex>[-l]; a user file (even Inherits=yami-foo or Adwaita,yami-...) is never touched
+_yami_default_cursor_owned() { # file
+  local file=$1
+  [[ -f $file ]] || return 1
+  awk '
+    function isold(name, body) {
+      if (substr(name, 1, 5) != "yami-") return 0
+      body = substr(name, 6)
+      if (body ~ /-l$/) body = substr(body, 1, length(body) - 2)
+      return length(body) == 6 && body ~ /^[0-9a-f]+$/
+    }
+    { sub(/\r$/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "") }
+    $0 == "# YAMI: written by yami recolor (settings → look → cursor)" { marked = 1 }
+    /^Inherits=/ {
+      n = split(substr($0, 10), a, ",")
+      for (i = 1; i <= n; i++) {
+        x = a[i]; sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x)
+        entries++
+        if (!isold(x)) bad = 1
+      }
+    }
+    END { exit !(marked || (entries > 0 && !bad)) }
+  ' "$file"
+}
+
 uninstall() {
   printf '\e[H\e[J'
   banner 1
@@ -134,7 +160,7 @@ uninstall() {
   for cur_d in "$data/icons"/yami-*; do
     [[ -d $cur_d && ! -L $cur_d && ${cur_d##*/} =~ ^yami-[0-9a-f]{6}(-l)?$ ]] && rm -rf -- "$cur_d"
   done
-  if grep -qs 'Inherits=yami-' "$data/icons/default/index.theme" 2>/dev/null; then
+  if _yami_default_cursor_owned "$data/icons/default/index.theme"; then
     rm -f -- "$data/icons/default/index.theme"
   fi
   # the MangoHud config recolor wrote (one without its mark is the user's own)

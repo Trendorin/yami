@@ -1465,10 +1465,10 @@ fn revert_firefox_user_js(text: &str) -> String {
 /// симметричный откат всех правок recolor (вызывается из `yami-shell recolor --revert` и деинсталлятора)
 pub fn revert(cx: &Cx) -> Res {
     revert_gsettings(cx);
-    // курсоры yami-* и default/index.theme (если указывает на yami-*)
+    // курсоры yami-* и default/index.theme, если он наш (помечен yami или старый Inherits=yami-<hex>)
     let icons = cx.data.join("icons");
     let def_cur = icons.join("default/index.theme");
-    if read_lossy(&def_cur).ok().is_some_and(|t| t.contains("Inherits=yami-")) {
+    if read_lossy(&def_cur).ok().is_some_and(|t| crate::recolor_art::default_cursor_owned(&t)) {
         let _ = std::fs::remove_file(&def_cur);
     }
     if let Ok(rd) = std::fs::read_dir(&icons) {
