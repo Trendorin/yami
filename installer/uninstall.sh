@@ -182,7 +182,8 @@ uninstall() {
       { print }
       END { if (mark != "") print mark }
     '
-    rm -f -- "$CFG/kitty/yami.conf"
+    # yami.conf may carry edits of your own (palette changes leave it alone): keep a copy before removing
+    cp -p -- "$CFG/kitty/yami.conf" "$CFG/kitty/yami.conf.bak-yami-${STAMP:-$(date +%Y%m%d-%H%M%S)}" 2>/dev/null && rm -f -- "$CFG/kitty/yami.conf"
   fi
   if _has_header "$CFG/foot/yami-colors.ini" '# YAMI: пишет yami recolor по палитре шелла (include в foot.ini)' '# YAMI: пишет tools/theme.py по палитре шелла (include в foot.ini)'; then
     _edit_safe "$CFG/foot/foot.ini" sed '/^# YAMI: settings → color → apps → foot off takes these lines out$/{N;/\n\[main\]$/{N;/\ninclude=.*\/foot\/yami-colors\.ini$/d;};}'

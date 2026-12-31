@@ -12,6 +12,7 @@ has its Russian line in CHANGELOG.ru.md: `tools/check.sh` checks that.
 ### Fixed
 
 - Settings → updates: «the login screen changed» goes away once it is installed. On systems without SDDM the installer reported a failure after a good install, and the line stayed.
+- `yami recolor` no longer overwrites your edits in Kitty: a palette change rewrites only `yami-colors.conf` and leaves an existing `yami.conf` alone (it is written again only when you pick a Kitty profile, `--kitty`, or when it is missing, and a `yami.conf` of your own reports an error instead); an edited `yami.conf` of yami's is kept as `*.bak-yami-*` before `revert` or the uninstaller removes it.
 
 ## 4.0.1
 
