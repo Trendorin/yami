@@ -510,6 +510,42 @@ fn kitty_write(path: &Path, marker: &str, body: &str) -> Res {
     crate::config::write_atomic(path, body)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KittyRevertAction {
+    Keep,
+    Delete,
+    BackupThenDelete,
+}
+
+/// при откате наш сгенерированный файл удаляем; yami.conf с правками человека — только
+/// после копии рядом; чужой файл не трогаем
+fn kitty_revert_action(owned: bool, expected_generated: Option<&str>, actual: &str) -> KittyRevertAction {
+    if !owned {
+        KittyRevertAction::Keep
+    } else if expected_generated.is_some_and(|exp| exp != actual) {
+        KittyRevertAction::BackupThenDelete
+    } else {
+        KittyRevertAction::Delete
+    }
+}
+
+fn kitty_revert_remove(path: &Path, marker: &str, expected_generated: Option<&str>) -> bool {
+    let owned = kitty_managed(path, marker);
+    let Ok(text) = read_lossy(path) else {
+        return false;
+    };
+    match kitty_revert_action(owned, expected_generated, &text) {
+        KittyRevertAction::Keep => false,
+        KittyRevertAction::Delete => std::fs::remove_file(path).is_ok(),
+        KittyRevertAction::BackupThenDelete => {
+            if crate::compcfg::backup(path, &text).is_err() {
+                return false;
+            }
+            std::fs::remove_file(path).is_ok()
+        }
+    }
+}
+
 fn kitty_pixel(cx: &Cx) -> bool {
     cx.st.get("kittyPixel").and_then(serde_json::Value::as_bool).unwrap_or(true)
 }
@@ -571,13 +607,33 @@ pub fn kitty(cx: &Cx, p: &P) -> Res {
     kitty_theme(cx, p, false)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KittyProfileAction {
+    Write,
+    Skip,
+    ErrUserOwned,
+}
+
+/// что делать с kitty/yami.conf: свой файл не трогаем (ошибка только при attach), свой же
+/// переписываем при attach, а без attach — только если файла ещё нет (правки человека остаются)
+fn kitty_profile_action(attach: bool, owned: bool, missing: bool) -> KittyProfileAction {
+    if attach && !owned && !missing {
+        KittyProfileAction::ErrUserOwned
+    } else if attach || missing {
+        KittyProfileAction::Write
+    } else {
+        KittyProfileAction::Skip
+    }
+}
+
 pub fn kitty_theme(cx: &Cx, p: &P, attach: bool) -> Res {
     if !cx.on("kitty") {
         return kitty_detach(cx);
     }
     let profile = cx.cfg.join("kitty/yami.conf");
     let owned = kitty_managed(&profile, KITTY_HEADER);
-    if attach && !owned && !missing(&profile) {
+    let action = kitty_profile_action(attach, owned, missing(&profile));
+    if action == KittyProfileAction::ErrUserOwned {
         return Err(std::io::Error::other("kitty/yami.conf belongs to the user"));
     }
     let pixel = kitty_pixel(cx);
@@ -596,7 +652,7 @@ pub fn kitty_theme(cx: &Cx, p: &P, attach: bool) -> Res {
     let body: String = cols.iter().map(|(k, v)| format!("{k:<24}{v}\n")).collect();
     let marker = kitty_color_marker();
     kitty_write(&cx.cfg.join("kitty/yami-colors.conf"), &marker, &format!("{marker}\n{body}"))?;
-    if attach || owned {
+    if action == KittyProfileAction::Write {
         crate::config::write_atomic(&profile, kitty_profile(pixel))?;
     }
     if attach {
@@ -1559,9 +1615,9 @@ pub fn revert(cx: &Cx) -> Res {
     let _ = kitty_detach(cx);
     for (name, marker) in [("yami.conf", KITTY_HEADER.to_owned()), ("yami-colors.conf", kitty_color_marker()), ("yami-font.conf", kitty_font_marker())] {
         let file = cx.cfg.join("kitty").join(name);
-        if kitty_managed(&file, &marker) {
-            let _ = std::fs::remove_file(file);
-        }
+        // yami.conf человек может править (смена палитры его не трогает): правленый — в копию
+        let expected = (name == "yami.conf").then(|| kitty_profile(kitty_pixel(cx)));
+        let _ = kitty_revert_remove(&file, &marker, expected);
     }
     // foot
     let foot_ini = cx.cfg.join("foot/foot.ini");
@@ -1691,5 +1747,29 @@ mod tests {
         assert_eq!(revert_starship(star), "format = \"$all\"\n\n[character]\nsuccess_symbol = \">\"\n");
         let uj = "user_pref(\"foo.bar\", 1);\n// yami: file dialogs through the portal (yami-files)\nuser_pref(\"widget.use-xdg-desktop-portal.file-picker\", 1);\n";
         assert_eq!(revert_firefox_user_js(uj), "user_pref(\"foo.bar\", 1);\n");
+    }
+
+    #[test]
+    fn kitty_revert_keeps_user_edits_by_backing_up() {
+        use KittyRevertAction::*;
+        let generated = kitty_profile(true);
+        let edited = format!("{}\n# my own kitty option\n", generated.trim_end());
+        assert_eq!(kitty_revert_action(false, Some(generated), generated), Keep);
+        assert_eq!(kitty_revert_action(true, Some(generated), generated), Delete);
+        assert_eq!(kitty_revert_action(true, Some(generated), &edited), BackupThenDelete);
+        assert_eq!(kitty_revert_action(true, None, &edited), Delete);
+    }
+
+    #[test]
+    fn kitty_profile_action_matrix() {
+        use KittyProfileAction::*;
+        assert_eq!(kitty_profile_action(true, false, false), ErrUserOwned);
+        assert_eq!(kitty_profile_action(true, true, false), Write);
+        assert_eq!(kitty_profile_action(true, false, true), Write);
+        assert_eq!(kitty_profile_action(true, true, true), Write);
+        assert_eq!(kitty_profile_action(false, true, false), Skip);
+        assert_eq!(kitty_profile_action(false, false, false), Skip);
+        assert_eq!(kitty_profile_action(false, false, true), Write);
+        assert_eq!(kitty_profile_action(false, true, true), Write);
     }
 }

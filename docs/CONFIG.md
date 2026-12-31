@@ -254,6 +254,10 @@ fuzzel, Vesktop and Equibop (settings → colours → apps → «ready templates
 your templates, and the app needs one line of its own config that the list shows (`theme = yami`,
 `include yami`…). Each writes only its own file next to the app's config.
 
+Where yami writes into a file you share with a program, it changes only its own part:
+
+- kitty: a palette change rewrites only `~/.config/kitty/yami-colors.conf` and leaves an existing `~/.config/kitty/yami.conf` alone; `yami.conf` is written again only when you pick a Kitty profile (settings → colours → apps → terminal, `--kitty`), which replaces a copy yami owns and reports an error for a `yami.conf` of yours (its first line is not yami's), or when it is missing. Turning Kitty off takes out only the `# YAMI: ...` marker and the `include yami.conf` line next to it (plus a bare `include yami.conf` anywhere when the profile is yami's) and leaves the files; `revert` keeps a copy of an edited yami `yami.conf` as `yami.conf.bak-yami-*` before deleting it, and the uninstaller copies `yami.conf` to `yami.conf.bak-yami-*` before removing it.
+
 Settings → color → apps lists what came out of each template: written, changed by hand (an
 «overwrite» button renders it over your edit and keeps that as `*.bak-yami`), an unknown colour, no
 `yami-output` line or a target outside those folders. In a terminal, `yami templates` renders them
@@ -287,7 +291,7 @@ Settings → style → «pixel look» moves these keys, `iconPixel` and `cursor`
 
 ### Terminal
 
-Settings → colours → apps → terminal offers three Kitty profiles and two Yami Fastfetch layouts. Kitty’s palette-only profile preserves your font, opacity and tab layout. Fastfetch keeps your existing `config.jsonc` and opens a temporary snapshot of the Yami profile with the preview button; «make it the main one» puts the Yami profile in its place and keeps yours as `config.before-yami.jsonc` (it comes back when you choose «own»). When Yami owns the default Fastfetch config, selecting «own config» removes the generated default.
+Settings → colours → apps → terminal offers three Kitty profiles and two Yami Fastfetch layouts. Kitty’s palette-only profile preserves your font, opacity and tab layout. A palette change rewrites only `~/.config/kitty/yami-colors.conf`; `~/.config/kitty/yami.conf` is written again only when you pick a profile (or run `yami recolor --kitty`) or when it is missing: picking a profile replaces a copy yami owns (edits you made to it included) and reports an error for a `yami.conf` of yours. Fastfetch keeps your existing `config.jsonc` and opens a temporary snapshot of the Yami profile with the preview button; «make it the main one» puts the Yami profile in its place and keeps yours as `config.before-yami.jsonc` (it comes back when you choose «own»). When Yami owns the default Fastfetch config, selecting «own config» removes the generated default.
 
 | Key | Default | Meaning |
 |---|---|---|
