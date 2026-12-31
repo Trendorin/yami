@@ -12,6 +12,7 @@ has its Russian line in CHANGELOG.ru.md: `tools/check.sh` checks that.
 ### Fixed
 
 - Settings → updates: «the login screen changed» goes away once it is installed. On systems without SDDM the installer reported a failure after a good install, and the line stayed.
+- `yami recolor` now keeps comments in `starship.toml` that merely look like yami's header: only the exact `# YAMI` header lines and `[palettes.yami]` table yami wrote are replaced (duplicates removed, one fresh header and table appended at the end), while your lines and a chosen `palette = …` stay; a second recolor changes nothing.
 
 ## 4.0.1
 

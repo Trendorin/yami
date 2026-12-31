@@ -254,6 +254,10 @@ fuzzel, Vesktop and Equibop (settings → colours → apps → «ready templates
 your templates, and the app needs one line of its own config that the list shows (`theme = yami`,
 `include yami`…). Each writes only its own file next to the app's config.
 
+Where yami writes into a file you share with a program, it changes only its own part:
+
+- starship: `~/.config/starship.toml` keeps your lines and a `palette = …` you chose; the `[palettes.yami]` table and the exact `# YAMI` header lines yami wrote are removed (duplicates too), and one new `# YAMI` header and `[palettes.yami]` table are added at the end of the file, so the next recolor changes nothing; a comment of your own that only looks like the header stays.
+
 Settings → color → apps lists what came out of each template: written, changed by hand (an
 «overwrite» button renders it over your edit and keeps that as `*.bak-yami`), an unknown colour, no
 `yami-output` line or a target outside those folders. In a terminal, `yami templates` renders them

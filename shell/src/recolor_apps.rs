@@ -827,19 +827,22 @@ fn palette_value(line: &str) -> Option<&str> {
     Some(&t[..end])
 }
 
-/// starship: палитра [palettes.yami] и palette = "yami", если палитры не выбрано: выбранную свою не
-/// трогаем, [palettes.yami] лежит рядом
-pub fn starship(cx: &Cx, p: &P) -> Res {
-    let conf = cx.cfg.join("starship.toml");
-    if !cx.on("starship") || !conf.exists() {
-        return Ok(());
-    }
-    let a = ansi(p);
-    let pal: Vec<(&str, &str)> = vec![("black", a_get(&a, "color0")), ("red", a_get(&a, "color1")), ("green", a_get(&a, "color2")), ("yellow", a_get(&a, "color3")), ("blue", a_get(&a, "color4")), ("purple", a_get(&a, "color5")), ("cyan", a_get(&a, "color6")), ("white", a_get(&a, "color7")), ("bright-black", a_get(&a, "color8")), ("bright-red", a_get(&a, "color9")), ("bright-green", a_get(&a, "color10")), ("bright-yellow", a_get(&a, "color11")), ("bright-blue", a_get(&a, "color12")), ("bright-purple", a_get(&a, "color13")), ("bright-cyan", a_get(&a, "color14")), ("bright-white", a_get(&a, "color15")), ("accent", p.g("accent")), ("accent_deep", p.g("deep")), ("accent_bright", p.g("bright")), ("text", p.g("text")), ("text_dim", p.g("textDim")), ("text_faint", p.g("textFaint")), ("bg", p.g("bg")), ("panel", p.g("panel"))];
-    let text = std::fs::read_to_string(&conf)?;
-    // своя таблица палитры — заново; строка palette = … верхнего уровня — только если её нет
+fn starship_header() -> String {
+    format!("# YAMI: пишет {WHO} по палитре шелла") // i18n-ok
+}
+
+/// только точные шапки, которые писала yami (текущая и старая tools/theme.py):
+/// похожий комментарий человека `# YAMI: written by hand …` не трогаем
+fn starship_managed_header(line: &str) -> bool {
+    let l = line.trim_end();
+    l == starship_header() || l == "# YAMI: пишет tools/theme.py по палитре шелла" // i18n-ok
+}
+
+/// слияние звёздного конфига: старая таблица [palettes.yami] и её пометки убираются,
+/// чужие строки и выбранная палитра остаются; повторный запуск даёт тот же текст
+fn starship_merge(text: &str, pal: &[(&str, &str)]) -> (String, Option<String>) {
     let (mut out, mut skip, mut seen_table, mut chosen): (Vec<String>, bool, bool, Option<String>) = (vec![], false, false, None);
-    for line in lines_of(&text) {
+    for line in lines_of(text) {
         if let Some(h) = table_name(line) {
             seen_table = true;
             skip = h.trim() == "palettes.yami";
@@ -847,7 +850,7 @@ pub fn starship(cx: &Cx, p: &P) -> Res {
                 continue;
             }
         }
-        if skip {
+        if skip || starship_managed_header(line) {
             continue;
         }
         if !seen_table {
@@ -860,13 +863,26 @@ pub fn starship(cx: &Cx, p: &P) -> Res {
     if chosen.is_none() {
         out.insert(0, "palette = \"yami\"".to_string());
     }
-    cx.status("starship", chosen.as_deref().filter(|c| *c != "yami").map(|c| serde_json::json!({ "palette": c })))?;
     while out.last().is_some_and(|l| l.trim().is_empty()) {
         out.pop();
     }
-    out.extend([String::new(), format!("# YAMI: пишет {WHO} по палитре шелла"), "[palettes.yami]".to_string()]); // i18n-ok
+    out.extend([String::new(), starship_header(), "[palettes.yami]".to_string()]);
     out.extend(pal.iter().map(|(k, v)| format!("{k} = \"{v}\"")));
-    let new = out.join("\n") + "\n";
+    (out.join("\n") + "\n", chosen)
+}
+
+/// starship: палитра [palettes.yami] и palette = "yami", если палитры не выбрано: выбранную свою не
+/// трогаем, [palettes.yami] лежит рядом
+pub fn starship(cx: &Cx, p: &P) -> Res {
+    let conf = cx.cfg.join("starship.toml");
+    if !cx.on("starship") || !conf.exists() {
+        return Ok(());
+    }
+    let a = ansi(p);
+    let pal: Vec<(&str, &str)> = vec![("black", a_get(&a, "color0")), ("red", a_get(&a, "color1")), ("green", a_get(&a, "color2")), ("yellow", a_get(&a, "color3")), ("blue", a_get(&a, "color4")), ("purple", a_get(&a, "color5")), ("cyan", a_get(&a, "color6")), ("white", a_get(&a, "color7")), ("bright-black", a_get(&a, "color8")), ("bright-red", a_get(&a, "color9")), ("bright-green", a_get(&a, "color10")), ("bright-yellow", a_get(&a, "color11")), ("bright-blue", a_get(&a, "color12")), ("bright-purple", a_get(&a, "color13")), ("bright-cyan", a_get(&a, "color14")), ("bright-white", a_get(&a, "color15")), ("accent", p.g("accent")), ("accent_deep", p.g("deep")), ("accent_bright", p.g("bright")), ("text", p.g("text")), ("text_dim", p.g("textDim")), ("text_faint", p.g("textFaint")), ("bg", p.g("bg")), ("panel", p.g("panel"))];
+    let text = std::fs::read_to_string(&conf)?;
+    let (new, chosen) = starship_merge(&text, &pal);
+    cx.status("starship", chosen.as_deref().filter(|c| *c != "yami").map(|c| serde_json::json!({ "palette": c })))?;
     if new != text {
         write(&conf, &new)?;
     }
@@ -1419,7 +1435,7 @@ fn revert_starship(text: &str) -> String {
     let mut skip = false;
     let mut seen_table = false;
     for line in lines_of(text) {
-        if line.starts_with("# YAMI: пишет ") || line.starts_with("# YAMI: written by ") { // i18n-ok
+        if starship_managed_header(line) {
             continue;
         }
         if let Some(h) = table_name(line) {
@@ -1691,5 +1707,43 @@ mod tests {
         assert_eq!(revert_starship(star), "format = \"$all\"\n\n[character]\nsuccess_symbol = \">\"\n");
         let uj = "user_pref(\"foo.bar\", 1);\n// yami: file dialogs through the portal (yami-files)\nuser_pref(\"widget.use-xdg-desktop-portal.file-picker\", 1);\n";
         assert_eq!(revert_firefox_user_js(uj), "user_pref(\"foo.bar\", 1);\n");
+    }
+
+    #[test]
+    fn starship_merge_is_idempotent_and_dedupes_old_headers() {
+        let pal = [("black", "#000000"), ("accent", "#c4161c")];
+        let user = "format = \"$all\"\n\n[character]\nsuccess_symbol = \">\"\n";
+        let (once, chosen) = starship_merge(user, &pal);
+        assert!(chosen.is_none());
+        assert_eq!(once.matches("# YAMI: пишет ").count(), 1); // i18n-ok
+        assert!(once.starts_with("palette = \"yami\"\nformat = \"$all\""));
+        assert!(once.contains("black = \"#000000\"") && once.contains("[character]\nsuccess_symbol = \">\""));
+        let (twice, chosen2) = starship_merge(&once, &pal);
+        assert_eq!(twice, once);
+        assert_eq!(chosen2.as_deref(), Some("yami"));
+        // своя палитра не заменяется
+        let (own, c) = starship_merge("palette = \"mine\"\nformat = \"$all\"\n", &pal);
+        assert_eq!(c.as_deref(), Some("mine"));
+        assert!(own.starts_with("palette = \"mine\"\n"));
+        // старые повторяющиеся блоки yami убираются
+        let messy = "palette = \"yami\"\nformat = \"$all\"\n\n# YAMI: пишет yami recolor по палитре шелла\n[palettes.yami]\naccent = \"#111111\"\n\n# YAMI: пишет yami recolor по палитре шелла\n[palettes.yami]\naccent = \"#222222\"\n\n[character]\nsuccess_symbol = \">\"\n"; // i18n-ok
+        let (clean, _) = starship_merge(messy, &pal);
+        assert_eq!(clean.matches("# YAMI: пишет ").count(), 1); // i18n-ok
+        assert!(clean.contains("accent = \"#c4161c\"") && !clean.contains("#111111") && !clean.contains("#222222"));
+        assert!(clean.contains("[character]\nsuccess_symbol = \">\""));
+        let rev = revert_starship(&once);
+        assert!(rev.starts_with("format = \"$all\"") && !rev.contains("palettes.yami") && !rev.contains("palette = \"yami\""));
+        // шапка старого tools/theme.py тоже узнаётся
+        let legacy = "palette = \"yami\"\nformat = \"$all\"\n\n# YAMI: пишет tools/theme.py по палитре шелла\n[palettes.yami]\naccent = \"#111111\"\n"; // i18n-ok
+        let (clean_legacy, _) = starship_merge(legacy, &pal);
+        assert_eq!(clean_legacy.matches("# YAMI: пишет ").count(), 1); // i18n-ok
+        assert!(clean_legacy.contains("accent = \"#c4161c\"") && !clean_legacy.contains("#111111"));
+        // похожий комментарий человека не считается нашей шапкой
+        let userish = "palette = \"yami\"\nformat = \"$all\"\n# YAMI: written by hand, keep me\n# YAMI: пишет вручную, не трогать\n"; // i18n-ok
+        let (kept, _) = starship_merge(userish, &pal);
+        assert!(kept.contains("# YAMI: written by hand, keep me\n"));
+        assert!(kept.contains("# YAMI: пишет вручную, не трогать\n")); // i18n-ok
+        let revoked = revert_starship(&kept);
+        assert!(revoked.contains("# YAMI: written by hand, keep me\n") && revoked.contains("# YAMI: пишет вручную, не трогать\n")); // i18n-ok
     }
 }
