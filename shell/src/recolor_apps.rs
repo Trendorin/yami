@@ -1266,20 +1266,138 @@ pub fn niri(cx: &Cx, p: &P) -> Res {
 // ── MangoHud ────────────────────────────────────────────────────────────────
 const MANGO_MARKS: [&str; 2] = ["# yami: written by yami recolor", "# yami: written by tools/theme.py"];
 
+fn mango_split_comment(t: &str) -> (&str, &str) {
+    match t.find('#') {
+        Some(i) => (t[..i].trim_end(), &t[i..]),
+        None => (t, ""),
+    }
+}
+
+fn mango_with_comment(code: &str, comment: &str) -> String {
+    if comment.is_empty() { code.to_string() } else { format!("{code} {comment}") }
+}
+
+/// слияние MangoHud.conf: наши ключи/флаги обновляются на месте (или дописываются, если их
+/// не было), остальные строки и комментарии человека остаются как были; комментарий в конце
+/// обновляемой строки и флаги вроде `fps # mine` узнаются по первому слову
+fn mangohud_merge(existing: &str, managed: &[String]) -> String {
+    if existing.trim().is_empty() {
+        return managed.join("\n") + "\n";
+    }
+    let mut key_lines: Vec<(String, String)> = vec![];
+    let mut flags: Vec<String> = vec![];
+    for l in managed.iter().skip(1) {
+        let t = l.trim();
+        if t.is_empty() || t.starts_with('#') || t.starts_with(';') {
+            continue;
+        }
+        if let Some((k, _)) = t.split_once('=') {
+            key_lines.push((k.trim().to_string(), l.clone()));
+        } else {
+            flags.push(t.to_string());
+        }
+    }
+    let mut out: Vec<String> = vec![];
+    let mut used_keys: Vec<String> = vec![];
+    let mut used_flags: Vec<String> = vec![];
+    for (i, line) in lines_of(existing).into_iter().enumerate() {
+        if i == 0 {
+            out.push(line.to_string());
+            continue;
+        }
+        let t = line.trim();
+        if !t.is_empty() && !t.starts_with('#') && !t.starts_with(';') {
+            let (code, comment) = mango_split_comment(t);
+            if let Some((k, _)) = code.split_once('=') {
+                let k = k.trim();
+                if let Some((_, nl)) = key_lines.iter().find(|(x, _)| x == k) {
+                    if !used_keys.iter().any(|x| x == k) {
+                        used_keys.push(k.to_string());
+                        out.push(mango_with_comment(nl, comment));
+                    }
+                    continue;
+                }
+            } else {
+                let tok = code.split_whitespace().next().unwrap_or("");
+                if flags.iter().any(|x| x == tok) {
+                    if !used_flags.iter().any(|x| x == tok) {
+                        used_flags.push(tok.to_string());
+                        out.push(mango_with_comment(tok, comment));
+                    }
+                    continue;
+                }
+            }
+        }
+        out.push(line.to_string());
+    }
+    for (k, nl) in &key_lines {
+        if !used_keys.iter().any(|x| x == k) {
+            out.push(nl.clone());
+        }
+    }
+    for f in &flags {
+        if !used_flags.iter().any(|x| x == f) {
+            out.push(f.clone());
+        }
+    }
+    out.join("\n") + "\n"
+}
+
+const MANGO_KEYS: [&str; 16] = [
+    "legacy_layout", "round_corners", "background_alpha", "background_color", "text_color", "gpu_color", "cpu_color", "vram_color", "ram_color", "frametime_color", "fps_color", "fps_value", "position", "toggle_hud", "font_size", "font_file",
+];
+const MANGO_FLAGS: [&str; 10] = ["horizontal", "hud_compact", "fps_color_change", "fps", "frametime", "gpu_stats", "cpu_stats", "vram", "ram", "frame_timing"];
+
+/// откат MangoHud: убираем только строки, которые пишет yami (метку, ключи и флаги),
+/// остальные строки и комментарии человека остаются; None — если от файла ничего не осталось
+fn mangohud_revert(existing: &str) -> Option<String> {
+    let mut out: Vec<&str> = vec![];
+    for line in lines_of(existing) {
+        let t = line.trim();
+        if MANGO_MARKS.iter().any(|m| t.starts_with(m)) {
+            continue;
+        }
+        if t.is_empty() || t.starts_with('#') || t.starts_with(';') {
+            out.push(line);
+            continue;
+        }
+        let (code, _) = mango_split_comment(t);
+        let managed = if let Some((k, _)) = code.split_once('=') {
+            MANGO_KEYS.contains(&k.trim())
+        } else {
+            code.split_whitespace().next().is_some_and(|tok| MANGO_FLAGS.contains(&tok))
+        };
+        if !managed {
+            out.push(line);
+        }
+    }
+    while out.last().is_some_and(|l| l.trim().is_empty()) {
+        out.pop();
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out.join("\n") + "\n")
+    }
+}
+
 /// ~/.config/MangoHud/MangoHud.conf в цветах палитры, шрифт Tiny5 по сетке; свой конфиг не трогаем
 pub fn mangohud(cx: &Cx, p: &P) -> Res {
     if !cx.on("mangohud") {
         return Ok(());
     }
     let path = cx.cfg.join("MangoHud/MangoHud.conf");
-    if path.exists() {
+    let existing = if path.exists() {
         let t = read_lossy(&path)?;
         if !MANGO_MARKS.iter().any(|m| t.starts_with(m)) {
             return Ok(());
         }
-    }
+        Some(t)
+    } else {
+        None
+    };
     // без MangoHud конфиг ему не нужен: папку в ~/.config не заводим
-    if !path.exists() && !path.parent().is_some_and(Path::is_dir) && !which("mangohud") {
+    if existing.is_none() && !path.parent().is_some_and(Path::is_dir) && !which("mangohud") {
         return Ok(());
     }
     let h = |k: &str| p.g(k).trim_start_matches('#').to_string();
@@ -1287,6 +1405,13 @@ pub fn mangohud(cx: &Cx, p: &P) -> Res {
     let mut lines: Vec<String> = vec![format!("{} (shell palette; delete this line to keep your own edits)", MANGO_MARKS[0]), "legacy_layout=false".into(), "horizontal".into(), "hud_compact".into(), "round_corners=0".into(), "background_alpha=0.7".into(), format!("background_color={}", h("bg")), format!("text_color={}", h("text")), format!("gpu_color={}", h("accent")), format!("cpu_color={}", h("bright")), format!("vram_color={}", h("deep")), format!("ram_color={}", h("deep")), format!("frametime_color={}", h("accent")), "fps_color_change".into(), format!("fps_color={},{},{}", h("warn"), h("bright"), h("ok")), "fps_value=30,60".into(), "fps".into(), "frametime".into(), "gpu_stats".into(), "cpu_stats".into(), "vram".into(), "ram".into(), "frame_timing".into(), "position=top-left".into(), "toggle_hud=Shift_R+F12".into(), "font_size=16".into()];
     if let Some(f) = font {
         lines.push(format!("font_file={}", f.display()));
+    }
+    if let Some(t) = existing {
+        let merged = mangohud_merge(&t, &lines);
+        if merged != t {
+            write(&path, &merged)?;
+        }
+        return Ok(());
     }
     write(&path, &(lines.join("\n") + "\n"))
 }
@@ -1621,8 +1746,17 @@ pub fn revert(cx: &Cx) -> Res {
     }
     // MangoHud
     let mh = cx.cfg.join("MangoHud/MangoHud.conf");
-    if read_lossy(&mh).ok().is_some_and(|t| MANGO_MARKS.iter().any(|m| t.starts_with(m))) {
-        let _ = std::fs::remove_file(&mh);
+    if let Ok(t) = read_lossy(&mh) {
+        if MANGO_MARKS.iter().any(|m| t.starts_with(m)) {
+            match mangohud_revert(&t) {
+                Some(text) => {
+                    let _ = write_keep(&mh, &text);
+                }
+                None => {
+                    let _ = std::fs::remove_file(&mh);
+                }
+            }
+        }
     }
     // Firefox / форки
     for prof in firefox_profiles(cx) {
@@ -1691,5 +1825,61 @@ mod tests {
         assert_eq!(revert_starship(star), "format = \"$all\"\n\n[character]\nsuccess_symbol = \">\"\n");
         let uj = "user_pref(\"foo.bar\", 1);\n// yami: file dialogs through the portal (yami-files)\nuser_pref(\"widget.use-xdg-desktop-portal.file-picker\", 1);\n";
         assert_eq!(revert_firefox_user_js(uj), "user_pref(\"foo.bar\", 1);\n");
+    }
+
+    #[test]
+    fn mangohud_merge_keeps_user_lines_and_updates_palette_keys() {
+        let managed: Vec<String> = vec![
+            "# yami: written by yami recolor (shell palette; delete this line to keep your own edits)".into(),
+            "legacy_layout=false".into(),
+            "horizontal".into(),
+            "background_color=112233".into(),
+            "text_color=aabbcc".into(),
+            "fps".into(),
+        ];
+        let existing = "# yami: written by yami recolor (shell palette; delete this line to keep your own edits)\n# my comment\nlegacy_layout=false\nbackground_color=000000\nmy_custom=1\nfps\n";
+        let merged = mangohud_merge(existing, &managed);
+        assert!(merged.contains("# my comment\n") && merged.contains("my_custom=1\n"));
+        assert!(merged.contains("background_color=112233\n") && !merged.contains("background_color=000000"));
+        assert!(merged.contains("text_color=aabbcc\n"));
+        assert!(merged.contains("horizontal\n"));
+        assert_eq!(merged.lines().filter(|l| l.trim() == "fps").count(), 1);
+        assert_eq!(mangohud_merge(&merged, &managed), merged);
+    }
+
+    #[test]
+    fn mangohud_merge_preserves_inline_comments_and_matches_flags_by_token() {
+        let managed: Vec<String> = vec![
+            "# yami: written by yami recolor (shell palette; delete this line to keep your own edits)".into(),
+            "background_color=112233".into(),
+            "text_color=aabbcc".into(),
+            "fps".into(),
+            "horizontal".into(),
+        ];
+        let existing = "# yami: written by tools/theme.py\n# my comment\nbackground_color=000000 # keep my note\nfps # mine\nfps\n# fps\nhorizontal\nhorizontal # twice\nmy_custom=1 # own\n";
+        assert!(MANGO_MARKS.iter().any(|m| existing.starts_with(m)));
+        assert!(!MANGO_MARKS.iter().any(|m| "# yami: written by hand\n".starts_with(m)));
+        let merged = mangohud_merge(existing, &managed);
+        assert!(merged.starts_with("# yami: written by tools/theme.py\n# my comment\n"));
+        assert!(merged.contains("background_color=112233 # keep my note\n") && !merged.contains("background_color=000000"));
+        assert_eq!(merged.lines().filter(|l| l.starts_with("fps")).count(), 1);
+        assert!(merged.contains("fps # mine\n") && merged.contains("# fps\n"));
+        assert_eq!(merged.lines().filter(|l| l.starts_with("horizontal")).count(), 1);
+        assert!(merged.contains("\nhorizontal\n"));
+        assert!(merged.contains("text_color=aabbcc\n") && merged.contains("my_custom=1 # own\n"));
+        assert_eq!(mangohud_merge(&merged, &managed), merged);
+    }
+
+    #[test]
+    fn mangohud_revert_keeps_user_lines_and_removes_only_yami_ones() {
+        let generated = "# yami: written by yami recolor (shell palette; delete this line to keep your own edits)\nlegacy_layout=false\nhorizontal\nhud_compact\nbackground_color=112233\ntext_color=aabbcc\nfps\nposition=top-left\n";
+        assert_eq!(mangohud_revert(generated), None);
+        let mixed = format!("# my comment\n{generated}my_custom=1\n# mine too\n");
+        let reverted = mangohud_revert(&mixed).unwrap();
+        assert!(reverted.contains("# my comment\n") && reverted.contains("my_custom=1\n") && reverted.contains("# mine too\n"));
+        assert!(!reverted.contains("yami: written") && !reverted.contains("background_color") && !reverted.contains("horizontal") && !reverted.contains("fps"));
+        // старый маркер и флаги с комментариями тоже убираются, строки человека остаются
+        let legacy = "# yami: written by tools/theme.py\nlegacy_layout=false\nbackground_color=000000\nfps # mine\nuser_key=1\n";
+        assert_eq!(mangohud_revert(legacy).as_deref(), Some("user_key=1\n"));
     }
 }

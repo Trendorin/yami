@@ -12,6 +12,7 @@ has its Russian line in CHANGELOG.ru.md: `tools/check.sh` checks that.
 ### Fixed
 
 - Settings → updates: «the login screen changed» goes away once it is installed. On systems without SDDM the installer reported a failure after a good install, and the line stayed.
+- `yami recolor` no longer overwrites your edits in a yami-marked MangoHud config: palette changes merge into it key by key, keeping your lines and comments including an inline comment on a line yami manages (a flag is known by its first word), and `revert` removes only yami's marker, keys and flags; the uninstaller keeps `MangoHud.conf.bak-yami-*` before removing the file.
 
 ## 4.0.1
 
