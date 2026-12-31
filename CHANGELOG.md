@@ -12,6 +12,7 @@ has its Russian line in CHANGELOG.ru.md: `tools/check.sh` checks that.
 ### Fixed
 
 - Settings → updates: «the login screen changed» goes away once it is installed. On systems without SDDM the installer reported a failure after a good install, and the line stayed.
+- `yami recolor` no longer overwrites your edits in Zed's theme: `~/.config/zed/themes/yami.json` is merged so palette keys are updated and fields you added stay; the previous version is kept next to it as `*.bak-yami-*`, invalid or non-object JSON is copied there and skipped, without a second identical copy, and turning Zed off or `revert` keeps a copy before removing the file.
 
 ## 4.0.1
 

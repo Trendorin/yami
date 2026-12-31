@@ -295,16 +295,7 @@ hi('DiagnosticOk',    {{ fg = '{}' }})\n",
     write(&dst, &body)
 }
 
-/// Zed: отдельный файл themes/yami.json — выбирается в самом Zed, settings.json не трогаем
-pub fn zed(cx: &Cx, p: &P) -> Res {
-    let dst = cx.cfg.join("zed/themes/yami.json");
-    if !cx.on("zed") {
-        let _ = std::fs::remove_file(&dst);
-        return Ok(());
-    }
-    if !which("zed") && !which("zeditor") && !cx.cfg.join("zed").is_dir() {
-        return Ok(());
-    }
+fn zed_theme(p: &P) -> serde_json::Value {
     let mut style = serde_json::Map::new();
     for (k, v) in [
         ("background", p.g("bg")),
@@ -347,7 +338,7 @@ pub fn zed(cx: &Cx, p: &P) -> Res {
         syntax.insert(k.into(), serde_json::json!({ "color": v }));
     }
     style.insert("syntax".into(), serde_json::Value::Object(syntax));
-    let v = serde_json::json!({
+    serde_json::json!({
         "$schema": "https://zed.dev/schema/themes/v0.2.0.json",
         "name": "YAMI",
         "author": WHO,
@@ -356,8 +347,146 @@ pub fn zed(cx: &Cx, p: &P) -> Res {
             "appearance": if p.light() { "light" } else { "dark" },
             "style": style,
         }]
-    });
-    write(&dst, &(serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"))
+    })
+}
+
+/// слияние объектов: ключи из generated обновляют base, чужие ключи и поля остаются
+fn merge_json_value(base: &mut serde_json::Value, generated: &serde_json::Value) {
+    match (base, generated) {
+        (serde_json::Value::Object(b), serde_json::Value::Object(g)) => {
+            for (k, v) in g {
+                match b.get_mut(k) {
+                    Some(bv) if bv.is_object() && v.is_object() => merge_json_value(bv, v),
+                    _ => {
+                        b.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+        }
+        (b, g) => *b = g.clone(),
+    }
+}
+
+/// тема yami вливается в существующий JSON: свои ключи Zed и правки человека (включая
+/// вложенные поля вроде syntax.*.font_style, background.appearance, players) остаются
+fn merge_zed_theme(existing: &serde_json::Value, generated: &serde_json::Value) -> serde_json::Value {
+    let Some(base) = existing.as_object() else { return generated.clone() };
+    let mut out = base.clone();
+    if let Some(gen) = generated.as_object() {
+        for (k, v) in gen {
+            if k == "themes" {
+                continue;
+            }
+            match out.get_mut(k) {
+                Some(bv) if bv.is_object() && v.is_object() => merge_json_value(bv, v),
+                _ => {
+                    out.insert(k.clone(), v.clone());
+                }
+            }
+        }
+    }
+    let gen_themes = generated.get("themes").and_then(|t| t.as_array()).cloned().unwrap_or_default();
+    match out.get_mut("themes").and_then(|t| t.as_array_mut()) {
+        Some(list) => {
+            for g in &gen_themes {
+                let name = g.get("name").and_then(|n| n.as_str());
+                let found = name.and_then(|n| list.iter_mut().find(|e| e.get("name").and_then(|x| x.as_str()) == Some(n)));
+                if let Some(e) = found {
+                    merge_json_value(e, g);
+                } else {
+                    list.push(g.clone());
+                }
+            }
+        }
+        None => {
+            out.insert("themes".into(), serde_json::Value::Array(gen_themes));
+        }
+    }
+    serde_json::Value::Object(out)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ZedPlan {
+    Write(String),
+    BackupAndSkip,
+    Skip,
+}
+
+fn zed_plan(existing: Option<&str>, generated: &serde_json::Value) -> ZedPlan {
+    let Some(old) = existing else {
+        return ZedPlan::Write(serde_json::to_string_pretty(generated).unwrap_or_default() + "\n");
+    };
+    let Ok(old_val) = serde_json::from_str::<serde_json::Value>(old) else {
+        // нечитаемый JSON не ломаем: копия рядом, файл остаётся как есть
+        return ZedPlan::BackupAndSkip;
+    };
+    if !old_val.is_object() {
+        // валидный, но не объект (массив/строка/null) тоже не во что сливать — не заменяем
+        return ZedPlan::BackupAndSkip;
+    }
+    let merged = merge_zed_theme(&old_val, generated);
+    let next = serde_json::to_string_pretty(&merged).unwrap_or_default() + "\n";
+    if next == old {
+        ZedPlan::Skip
+    } else {
+        ZedPlan::Write(next)
+    }
+}
+
+/// копия перед правкой/удалением: если последняя наша копия уже совпадает с файлом,
+/// вторую такую же не плодим (повторный запуск на том же негодном JSON)
+fn zed_backup(dst: &Path, old: &str) -> Result<(), String> {
+    if crate::compcfg::latest_backup(dst).and_then(|b| std::fs::read(b).ok()).is_some_and(|b| b == old.as_bytes()) {
+        return Ok(());
+    }
+    crate::compcfg::backup(dst, old).map(|_| ())
+}
+
+/// удалить файл можно только после успешной копии
+fn remove_with_backup(path: &Path) -> Result<(), String> {
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let old = String::from_utf8_lossy(&bytes).into_owned();
+            zed_backup(path, &old)?;
+            std::fs::remove_file(path).map_err(|e| format!("{}: {e}", path.display()))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Zed: отдельный файл themes/yami.json — выбирается в самом Zed, settings.json не трогаем.
+/// В существующий файл тема вливается, а не перезаписывается целиком: свои поля Zed/человека
+/// остаются. Прежний файл при изменении — в *.bak-yami-*.
+pub fn zed(cx: &Cx, p: &P) -> Res {
+    let dst = cx.cfg.join("zed/themes/yami.json");
+    if !cx.on("zed") {
+        remove_with_backup(&dst).map_err(std::io::Error::other)?;
+        return Ok(());
+    }
+    if !which("zed") && !which("zeditor") && !cx.cfg.join("zed").is_dir() {
+        return Ok(());
+    }
+    let generated = zed_theme(p);
+    let existing = match std::fs::read(&dst) {
+        Ok(b) => Some(String::from_utf8_lossy(&b).into_owned()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    match zed_plan(existing.as_deref(), &generated) {
+        ZedPlan::Skip => Ok(()),
+        ZedPlan::BackupAndSkip => {
+            let old = existing.as_deref().unwrap_or("");
+            zed_backup(&dst, old).map_err(std::io::Error::other)?;
+            Ok(())
+        }
+        ZedPlan::Write(next) => {
+            if let Some(old) = existing.as_deref() {
+                zed_backup(&dst, old).map_err(std::io::Error::other)?;
+            }
+            write(&dst, &next)
+        }
+    }
 }
 
 /// VS Code / VSCodium: локальное расширение-тема yami-theme; settings.json пользователя не трогаем
@@ -683,7 +812,7 @@ pub fn revert(cx: &Cx) {
     let _ = detach_file(&cx.cfg.join("tmux/tmux.conf"), "yami-colors.conf", &cx.cfg.join("tmux/yami-colors.conf"));
     let _ = detach_file(&cx.home.join(".tmux.conf"), "yami-colors.conf", &cx.cfg.join("tmux/yami-colors.conf"));
     let _ = std::fs::remove_file(cx.cfg.join("nvim/colors/yami.lua"));
-    let _ = std::fs::remove_file(cx.cfg.join("zed/themes/yami.json"));
+    let _ = remove_with_backup(&cx.cfg.join("zed/themes/yami.json"));
     for r in [cx.home.join(".vscode/extensions"), cx.home.join(".vscode-oss/extensions"), cx.home.join(".config/VSCodium/extensions")] {
         let _ = std::fs::remove_dir_all(r.join("yami-theme"));
     }
@@ -704,5 +833,91 @@ mod tests {
     fn detach_marked_keeps_user_config_intact() {
         let orig = "[window]\nopacity = 0.9\n\n# yami: palette (settings → color → apps)\n[general]\nimport = [\"~/.config/alacritty/yami-colors.toml\"]\n";
         assert_eq!(detach_marked(orig, "yami-colors.toml"), "[window]\nopacity = 0.9\n");
+    }
+
+    #[test]
+    fn zed_merge_preserves_user_fields_and_updates_palette() {
+        let p = derive("#c4161c", 1.0, false);
+        let gen = zed_theme(&p);
+        let user = serde_json::json!({
+            "$schema": "old",
+            "name": "YAMI",
+            "author": "old",
+            "my_top": {"keep": true},
+            "themes": [{
+                "name": "YAMI",
+                "appearance": "dark",
+                "style": {
+                    "background": "#000000",
+                    "background.appearance": "transparent",
+                    "border.variant": "#123456",
+                    "syntax": {
+                        "comment": {"color": "#000000", "font_style": "italic"},
+                        "comment.doc": {"color": "#abcdef"}
+                    },
+                    "players": [{"cursor": "#ffffff"}]
+                },
+                "my_theme_key": 1
+            }, {
+                "name": "Other",
+                "appearance": "light",
+                "style": {"background": "#ffffff"}
+            }]
+        });
+        let old_text = serde_json::to_string_pretty(&user).unwrap() + "\n";
+        let ZedPlan::Write(next) = zed_plan(Some(&old_text), &gen) else { panic!("expected write") };
+        let v: serde_json::Value = serde_json::from_str(&next).unwrap();
+        assert_eq!(v["my_top"]["keep"], true);
+        let th = &v["themes"][0];
+        assert_eq!(th["my_theme_key"], 1);
+        assert_eq!(th["appearance"], "dark");
+        let st = &th["style"];
+        assert_eq!(st["background"], p.g("bg"));
+        assert_eq!(st["border.focused"], p.g("accent"));
+        assert_eq!(st["background.appearance"], "transparent");
+        assert_eq!(st["border.variant"], "#123456");
+        assert_eq!(st["syntax"]["comment"]["color"], p.g("textFaint"));
+        assert_eq!(st["syntax"]["comment"]["font_style"], "italic");
+        assert_eq!(st["syntax"]["comment.doc"]["color"], "#abcdef");
+        assert_eq!(st["players"][0]["cursor"], "#ffffff");
+        assert_eq!(v["themes"][1]["name"], "Other");
+        assert_eq!(v["themes"][1]["style"]["background"], "#ffffff");
+        // повторный прогон — без изменений
+        assert_eq!(zed_plan(Some(&next), &gen), ZedPlan::Skip);
+        // битый JSON и валидный не-объект не перезаписываются, а откладываются копией
+        assert_eq!(zed_plan(Some("{not json"), &gen), ZedPlan::BackupAndSkip);
+        assert_eq!(zed_plan(Some("[]"), &gen), ZedPlan::BackupAndSkip);
+        assert_eq!(zed_plan(Some("\"text\""), &gen), ZedPlan::BackupAndSkip);
+        assert_eq!(zed_plan(Some("null"), &gen), ZedPlan::BackupAndSkip);
+        assert!(matches!(zed_plan(None, &gen), ZedPlan::Write(_)));
+    }
+
+    #[test]
+    fn zed_backup_dedupes_and_removal_keeps_a_copy() {
+        let d = std::env::temp_dir().join(format!("yami-zed-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let dir = d.join("themes");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("yami.json");
+        let backups = || -> Vec<PathBuf> {
+            let pref = "yami.json.bak-yami-";
+            let mut v: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(pref))).collect();
+            v.sort();
+            v
+        };
+        let bad = "{not json\n";
+        std::fs::write(&f, bad).unwrap();
+        // повторный запуск на том же битом файле не плодит одинаковые копии
+        zed_backup(&f, bad).unwrap();
+        zed_backup(&f, bad).unwrap();
+        assert_eq!(backups().len(), 1);
+        zed_backup(&f, "{other").unwrap();
+        assert_eq!(backups().len(), 2);
+        // выключение/откат удаляет только после успешной копии
+        remove_with_backup(&f).unwrap();
+        assert!(!f.exists());
+        assert!(backups().iter().any(|b| std::fs::read_to_string(b).unwrap() == bad));
+        remove_with_backup(&f).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

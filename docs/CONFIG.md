@@ -254,6 +254,10 @@ fuzzel, Vesktop and Equibop (settings → colours → apps → «ready templates
 your templates, and the app needs one line of its own config that the list shows (`theme = yami`,
 `include yami`…). Each writes only its own file next to the app's config.
 
+Where yami writes into a file you share with a program, it changes only its own part:
+
+- Zed: `~/.config/zed/themes/yami.json` is merged, not replaced: the palette keys are updated and fields you added stay; a file that changes is first kept next to it as `yami.json.bak-yami-*`, and one that is not valid JSON (or is not a JSON object) is copied there and skipped, without a second identical copy on the next recolor. Disabling Zed or `revert` also keeps a copy before removing the file.
+
 Settings → color → apps lists what came out of each template: written, changed by hand (an
 «overwrite» button renders it over your edit and keeps that as `*.bak-yami`), an unknown colour, no
 `yami-output` line or a target outside those folders. In a terminal, `yami templates` renders them
