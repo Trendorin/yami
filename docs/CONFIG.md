@@ -254,6 +254,10 @@ fuzzel, Vesktop and Equibop (settings → colours → apps → «ready templates
 your templates, and the app needs one line of its own config that the list shows (`theme = yami`,
 `include yami`…). Each writes only its own file next to the app's config.
 
+Where yami writes into a file you share with a program, it changes only its own part:
+
+- X11 cursor: `~/.local/share/icons/default/index.theme` now starts with a `# YAMI: written by …` marker and is written only when it is missing, already marked so, or an older unmarked yami file whose `Inherits=` has at least one entry and every entry names a yami pixel cursor (`yami-` and six hex digits, `-l` allowed); a default cursor theme of your own stays, even one inheriting a name that merely starts with `yami-`. `revert` and the uninstaller remove the file only by the same rule.
+
 Settings → color → apps lists what came out of each template: written, changed by hand (an
 «overwrite» button renders it over your edit and keeps that as `*.bak-yami`), an unknown colour, no
 `yami-output` line or a target outside those folders. In a terminal, `yami templates` renders them
