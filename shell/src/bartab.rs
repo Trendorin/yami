@@ -104,6 +104,7 @@ fn mod_icon(m: &str) -> &'static str {
         "bt" => "bt",
         "phone" => "phone",
         "kb" => "keys",
+        "osk" => "keys",
         "cpu" => "cpu",
         "ram" => "ram",
         "swap" => "layers",
@@ -133,7 +134,7 @@ fn mod_icon(m: &str) -> &'static str {
 const SHELVES: [(&str, &[&str]); 5] = [
     ("стол", &["launcher", "workspaces", "mode", "tasks", "clock", "notif", "tray", "media", "weather"]),
     ("система", &["cpu", "ram", "swap", "temp", "gpu", "disk", "bat", "profile", "power"]),
-    ("связь", &["net", "netspeed", "bt", "phone", "kb"]),
+    ("связь", &["net", "netspeed", "bt", "phone", "kb", "osk"]),
     ("удобства", &["vol", "bright", "night", "caffeine", "privacy", "control", "settings"]),
     ("разное", &["sep", "drawer", "newyear"]),
 ];
@@ -541,7 +542,7 @@ pub(crate) fn tab_bar_look(ui: &mut Ui, st: &State, b: R) {
     opt_btn(ui, cell(&mut y), "окно музыки", crate::widgets::name_of(crate::config::MEDIA_VIEWS, &s.media_view), Act::SCycle("media_view"));
     y += 6;
     // переключатели — в три столбца, они короче
-    let toggles: [(&str, bool, &'static str); 8] = [
+    let toggles: [(&str, bool, &'static str); 9] = [
         ("часы с секундами", s.clock_seconds, "clock_seconds"),
         ("дата в часах", s.clock_date, "clock_date"),
         ("трей клетками", s.tray_pixel, "tray_pixel"),
@@ -551,13 +552,14 @@ pub(crate) fn tab_bar_look(ui: &mut Ui, st: &State, b: R) {
         ("камера", s.privacy_cam, "privacy_cam"),
         ("показ экрана", s.privacy_screen, "privacy_screen"),
         ("12-часовой формат", s.clock_12, "clock_12"),
+        ("экранная клавиатура", s.bar_osk, "bar_osk"),
     ];
     for (j, (label, on, k)) in toggles.into_iter().enumerate() {
         if !k.is_empty() {
             ui.toggle(R::new(b.x + (j as i32 % 2) * (hw + 12), y + (j as i32 / 2) * 32, hw, 26), label, "", on, Act::SBool(k));
         }
     }
-    y += 4 * 32 + 8;
+    y += 5 * 32 + 8;
     // панель управления (control.rs): какие плитки в её ряду, по порядку включения
     y = title(ui, b.x, y, b.w, "панель управления — ПКМ по пустому месту бара");
     let n = s.control_tiles.len();

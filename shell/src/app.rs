@@ -471,7 +471,8 @@ pub struct State {
     pub tray: Vec<dbus::TrayItem>,
     pub locked: bool,
     pub lock_field: Field,
-    /// Caps Lock нажат: поля паролей говорят об этом
+    pub lock_osk: bool,
+    pub lock_osk_alpha: bool,
     pub caps: bool,
     pub lock_status: String,
     /// «не засыпать» (caffeine, #52): гасит таймеры простоя и держит logind Inhibit
@@ -848,6 +849,8 @@ impl State {
             tray: vec![],
             locked: false,
             lock_field: Field::default(),
+            lock_osk: false,
+            lock_osk_alpha: false,
             caps: false,
             lock_status: String::new(),
             caffeine: false,

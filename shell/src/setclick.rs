@@ -255,6 +255,7 @@ impl App {
                     "vol_boost" => s.vol_boost = !s.vol_boost,
                     "tray_pixel" => s.tray_pixel = !s.tray_pixel,
                     "bat_hide_full" => s.bat_hide_full = !s.bat_hide_full,
+                    "bar_osk" => s.bar_osk = !s.bar_osk,
                     "privacy_mic" => s.privacy_mic = !s.privacy_mic,
                     "privacy_cam" => s.privacy_cam = !s.privacy_cam,
                     "rec_bar" => s.rec_bar = !s.rec_bar,

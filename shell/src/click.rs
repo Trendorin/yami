@@ -142,6 +142,14 @@ impl App {
             }
             Act::Mode => self.ipc("stacking"),
             Act::Kb => self.st.niri.act(serde_json::json!({"SwitchLayout": {"layout": "Next"}})),
+            Act::Osk => {
+                let _ = std::process::Command::new("sh")
+                    .args(["-c", "pkill -USR1 -x yami-kbd || yami-kbd &"])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn();
+            }
             Act::Popup(k) => match (k, button) {
                 ("sound", RMB) => audio::toggle_mute(),
                 ("sound", MMB) => self.open_settings_tab("sound"),
@@ -426,6 +434,21 @@ impl App {
             Act::WResize(_) => {}
             Act::EditDone => self.set_editing(false),
             Act::LockField => {}
+            Act::LockKey(ch) => self.lock_osk_key(ch),
+            Act::LockBack => self.lock_osk_back(),
+            Act::LockEnter => self.lock_submit(),
+            Act::LockOskToggle => {
+                self.st.lock_osk = !self.st.lock_osk;
+                for l in self.lock_surfs.iter_mut() {
+                    l.dirty = true;
+                }
+            }
+            Act::LockOskMode => {
+                self.st.lock_osk_alpha = !self.st.lock_osk_alpha;
+                for l in self.lock_surfs.iter_mut() {
+                    l.dirty = true;
+                }
+            }
             Act::Prof(p) => self.prof_set(p),
             Act::BatLimit(v) => self.bat_limit_set(v),
             Act::BatGraph(k) => {
