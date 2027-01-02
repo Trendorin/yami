@@ -22,7 +22,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32, main: bool) {
     // то же лицо, что у экрана входа (yami-greet): обои под вуалью, часы, дата, 闇
     yami_px::face::backdrop(ui, crate::wall::shown(st, out).map(|i| &**i), w, h);
     let dial = crate::dialfont::dial(st, &st.set.font_lock);
-    let dy = yami_px::face::clock_in(ui, w, h, dial.as_ref().map(|d| d.borrow_mut()).as_deref_mut()) - 30;
+    let dy = yami_px::face::clock_in(ui, w, if st.lock_osk { h - 340 } else { h }, dial.as_ref().map(|d| d.borrow_mut()).as_deref_mut()) - 30;
     yami_px::face::kanji(ui, w, h);
     if !main {
         return;
@@ -69,6 +69,74 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32, main: bool) {
     }
     ui.zone(R::new(0, 0, w, h), Act::Block, Cur::Default);
     ui.zone(fr, Act::LockField, Cur::Text);
+    let lang = st.set.lang.as_str();
+    let (lbl_enter_long, lbl_enter_short, lbl_space, lbl_hide, lbl_show) = match lang {
+        "en" => ("enter - unlock", "unlock", "space", "hide", "keyboard"),
+        "pt-BR" => ("enter - entrar", "entrar", "espaco", "ocultar", "teclado"),
+        "es" => ("enter - entrar", "entrar", "espacio", "ocultar", "teclado"),
+        "de" => ("enter - entsperren", "ok", "leer", "ausblenden", "tastatur"),
+        "fr" => ("enter - ouvrir", "ouvrir", "espace", "masquer", "clavier"),
+        "uk" => ("enter - увійти", "увійти", "пробіл", "сховати", "клавіатура"),
+        "pl" => ("enter - wejdź", "wejdź", "spacja", "ukryj", "klawiatura"),
+        _ => ("enter — войти", "войти", "пробел", "скрыть", "клавиатура"),
+    };
+    if st.lock_osk {
+        let oy = fy + 82;
+        if !st.lock_osk_alpha {
+            let bw = 104;
+            let bh = 56;
+            let gap = 10;
+            let gw = bw * 3 + gap * 2;
+            let gx = (w - gw) / 2;
+            let rows = [
+                [("1", Act::LockKey('1')), ("2", Act::LockKey('2')), ("3", Act::LockKey('3'))],
+                [("4", Act::LockKey('4')), ("5", Act::LockKey('5')), ("6", Act::LockKey('6'))],
+                [("7", Act::LockKey('7')), ("8", Act::LockKey('8')), ("9", Act::LockKey('9'))],
+                [("ABC", Act::LockOskMode), ("0", Act::LockKey('0')), ("del", Act::LockBack)],
+            ];
+            for (ri, row) in rows.iter().enumerate() {
+                for (ci, (lbl, act)) in row.iter().enumerate() {
+                    let bx = gx + ci as i32 * (bw + gap);
+                    let by = oy + ri as i32 * (bh + gap);
+                    ui.button(R::new(bx, by, bw, bh), lbl, "", Tone::Plain, false, true, act.clone());
+                }
+            }
+            ui.button(R::new(gx, oy + 4 * (bh + gap), gw, bh), lbl_enter_long, "", Tone::Primary, false, true, Act::LockEnter);
+        } else {
+            let bh = 54;
+            let gap = 8;
+            let r1 = "qwertyuiop";
+            let r2 = "asdfghjkl";
+            let r3 = "zxcvbnm";
+            let kw = 64;
+            let draw_row = |ui: &mut Ui, s: &str, ry: i32| {
+                let n = s.chars().count() as i32;
+                let rw = n * kw + (n - 1) * gap;
+                let rx = (w - rw) / 2;
+                for (i, ch) in s.chars().enumerate() {
+                    let mut buf = [0u8; 4];
+                    let lbl = ch.encode_utf8(&mut buf);
+                    ui.button(R::new(rx + i as i32 * (kw + gap), ry, kw, bh), lbl, "", Tone::Plain, false, true, Act::LockKey(ch));
+                }
+            };
+            draw_row(ui, r1, oy);
+            draw_row(ui, r2, oy + (bh + gap));
+            draw_row(ui, r3, oy + 2 * (bh + gap));
+            let row_w = 10 * kw + 9 * gap;
+            let bx = (w - row_w) / 2;
+            let by = oy + 3 * (bh + gap);
+            let w_mode = 108;
+            let w_del = 96;
+            let w_enter = 136;
+            let w_space = row_w - w_mode - w_del - w_enter - gap * 3;
+            ui.button(R::new(bx, by, w_mode, bh), "123", "", Tone::Plain, false, true, Act::LockOskMode);
+            ui.button(R::new(bx + w_mode + gap, by, w_space, bh), lbl_space, "", Tone::Plain, false, true, Act::LockKey(' '));
+            ui.button(R::new(bx + w_mode + gap + w_space + gap, by, w_del, bh), "del", "", Tone::Plain, false, true, Act::LockBack);
+            ui.button(R::new(bx + w_mode + gap + w_space + gap + w_del + gap, by, w_enter, bh), lbl_enter_short, "", Tone::Primary, false, true, Act::LockEnter);
+        }
+    }
+    let osk_x = if st.niri.kb_names.len() > 1 { 120 } else { 24 };
+    ui.button(R::new(osk_x, h - 56, 136, 32), if st.lock_osk { lbl_hide } else { lbl_show }, "keys", Tone::Plain, st.lock_osk, true, Act::LockOskToggle);
     // раскладка — как на экране входа: видно, на какой вводится пароль, щелчок переключает (#71)
     if st.niri.kb_names.len() > 1 {
         let label = st.niri.kb_short();
@@ -140,29 +208,62 @@ pub fn was_locked() -> bool {
 }
 
 impl App {
+    pub fn lock_osk_key(&mut self, ch: char) {
+        if self.pam_pending {
+            return;
+        }
+        self.st.lock_field.text.push(ch);
+        self.st.lock_field.cur = self.st.lock_field.text.chars().count();
+        for l in self.lock_surfs.iter_mut() {
+            l.dirty = true;
+        }
+    }
+
+    pub fn lock_osk_back(&mut self) {
+        if self.pam_pending {
+            return;
+        }
+        self.st.lock_field.text.pop();
+        self.st.lock_field.cur = self.st.lock_field.text.chars().count();
+        for l in self.lock_surfs.iter_mut() {
+            l.dirty = true;
+        }
+    }
+
+    pub fn lock_submit(&mut self) {
+        if self.pam_pending {
+            return;
+        }
+        if self.st.lock_until.is_some_and(|u| Instant::now() < u) {
+            return;
+        }
+        if self.st.lock_field.text.is_empty() {
+            return;
+        }
+        let mut pass = self.st.lock_field.text.clone();
+        self.st.lock_field.wipe();
+        self.pam_pending = true;
+        self.st.lock_status = "проверяю…".into();
+        let gen = self.lock_gen;
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let ok = crate::pam::check(&pass);
+            yami_px::ui::wipe(&mut pass);
+            let _ = tx.send(crate::app::Msg::Pam(gen, ok));
+        });
+        for l in self.lock_surfs.iter_mut() {
+            l.dirty = true;
+        }
+    }
+
     pub fn lock_key(&mut self, e: &KeyEvent) {
         if self.pam_pending {
             return;
         }
         match e.keysym {
             Keysym::Return | Keysym::KP_Enter => {
-                if self.st.lock_until.is_some_and(|u| Instant::now() < u) {
-                    return;
-                }
-                if self.st.lock_field.text.is_empty() {
-                    return;
-                }
-                let mut pass = self.st.lock_field.text.clone();
-                self.st.lock_field.wipe();
-                self.pam_pending = true;
-                self.st.lock_status = "проверяю…".into();
-                let gen = self.lock_gen;
-                let tx = self.tx.clone();
-                std::thread::spawn(move || {
-                    let ok = crate::pam::check(&pass);
-                    yami_px::ui::wipe(&mut pass);
-                    let _ = tx.send(crate::app::Msg::Pam(gen, ok));
-                });
+                self.lock_submit();
+                return;
             }
             Keysym::Escape => self.st.lock_field.wipe(),
             _ => {

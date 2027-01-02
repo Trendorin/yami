@@ -454,6 +454,15 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
             }
             w
         }
+        "osk" => {
+            if !st.set.bar_osk {
+                return 0;
+            }
+            if !measure {
+                ui.button(R::new(x, cy - 11, 26, 22), "", "keys", Tone::Ghost, false, true, Act::Osk);
+            }
+            26
+        }
         // температура коротко: столбик-градусник и число, без подписи и шкалы
         "temp" if st.set.temp_style == "compact" => {
             let txt = format!("{}°", st.sys.temp.round());
@@ -1044,6 +1053,15 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             if !measure {
                 let bw = (ui.w(PX, &s) + 8).min(W - 2);
                 ui.button(R::new(cx - bw / 2, y, bw, 22), &s, "", Tone::Plain, false, true, Act::Kb);
+            }
+            22
+        }
+        "osk" => {
+            if !st.set.bar_osk {
+                return 0;
+            }
+            if !measure {
+                ui.button(R::new(cx - 12, y, 24, 22), "", "keys", Tone::Ghost, false, true, Act::Osk);
             }
             22
         }
